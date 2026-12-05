@@ -1,0 +1,14 @@
+# macOS scheduling
+
+Use a LaunchAgent or a dedicated service account with read access to finalized paper packets and model assets. Keep paths and runtime credentials in owner-only local configuration. Run these commands from a test configuration before enrolling the schedule.
+
+```sh
+python3 launchd/make-jobs.py /path/to/python /path/to/config.json /path/to/job-definitions
+```
+
+The generator writes two definitions and leaves the scheduler untouched. Use `--launcher /path/to/owner-wrapper` if model paths and credentials need to be loaded before execution. That wrapper receives the complete command as arguments and should end with `exec "$@"`. Keep its secrets outside the repository and the generated plists.
+
+- Set `ProgramArguments` to the installed Python, the absolute path to `podcast.py`, `run`, and the absolute configuration path. Schedule an initial and a bounded late-input attempt after the source's release deadline. For a Pacific Time system with a source deadline of 08:00, 08:35 and 09:05 are examples. Use matching system and packet time zones.
+- Separately schedule `podcast.py check CONFIG` after both attempts can finish. Alert using your existing supervisor when it exits nonzero or its observation is missing. It checks the date and verifies the script and MP3 hashes. The command's return code alone cannot detect that the checker itself never ran.
+- Before installing, test a valid and a missing-packet day and a renderer failure on an isolated output path. Verify both scheduler registrations, the output and the monitor's failure and recovery behavior.
+- To roll back, unload the two jobs and restore their prior launcher definitions if replacing an existing schedule. Keep the episode and intent records for reconciliation.

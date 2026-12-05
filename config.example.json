@@ -1,0 +1,7 @@
+{
+  "paper_dir": "/absolute/path/to/paper-packets",
+  "output_dir": "/absolute/path/to/episodes",
+  "writer_url": "http://127.0.0.1:3456/v1/chat/completions",
+  "writer_model": "claude-sonnet-4",
+  "renderer_python": "/absolute/path/to/python-with-numpy"
+}
