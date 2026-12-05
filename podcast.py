@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import date, datetime
 import fcntl
 import hashlib
@@ -10,7 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -19,11 +21,13 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from audio_levels import measure
 from render import parse_script
 
 ROOT = Path(__file__).resolve().parent
 PAPER_LIMIT = 180_000
 SCRIPT_LIMIT = 40_000
+AUDIO_LIMIT = 64 * 1024 ** 2
 ARXIV_ID = re.compile(r"[0-9]{4}\.[0-9]{4,5}(?:v[1-9][0-9]*)?")
 
 
@@ -177,22 +181,69 @@ def render_episode(config: dict, script: Path, audio: Path, title: str, words: i
     return duration
 
 
-def verify(episode: Path, day: str) -> dict:
+def verified_script(episode: Path, day: str) -> tuple[bytes, dict]:
     receipt = json.loads(read_bytes(episode / "receipt.json", 8192))
     if receipt.get("date") != day:
         raise Held("episode receipt is for a different date")
     script = read_bytes(episode / "script.txt", SCRIPT_LIMIT)
-    audio = read_bytes(episode / "episode.mp3", 64 * 1024 ** 2)
-    if sha(script) != receipt.get("script_sha256") or sha(audio) != receipt.get("mp3_sha256"):
+    if sha(script) != receipt.get("script_sha256"):
+        raise Held("published episode script differs from its receipt")
+    return script, receipt
+
+
+def verify(episode: Path, day: str) -> dict:
+    _, receipt = verified_script(episode, day)
+    audio = read_bytes(episode / "episode.mp3", AUDIO_LIMIT)
+    if sha(audio) != receipt.get("mp3_sha256"):
         raise Held("published episode bytes differ from their receipt")
     return receipt
 
 
-def produce(config: dict, day: str, *, call=writer_call, mix=render_episode) -> dict:
+@contextmanager
+def lock_day(directory: Path):
+    with (directory / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def require_levels(path: Path, inspect):
+    report = inspect(path)
+    if report.issues:
+        detail = "; ".join(report.issues)
+        if report.extended_silence:
+            detail += f"; first silence at {report.extended_silence[0][0]:.1f}s"
+        if report.weak_passages:
+            detail += f"; first level drop at {report.weak_passages[0][0]}s"
+        raise Held(f"audio level check failed: {detail}")
+    return report
+
+
+def publish_bundle(config: dict, final: Path, script: bytes, title: str, words: int,
+                   metadata: dict, mix, inspect) -> dict:
+    with tempfile.TemporaryDirectory(prefix=".bundle-", dir=final.parent) as work:
+        staging = Path(work) / "episode"
+        staging.mkdir(mode=0o700)
+        script_path, audio_path = staging / "script.txt", staging / "episode.mp3"
+        store(script_path, script)
+        seconds = mix(config, script_path, audio_path, title, words)
+        with audio_path.open("rb") as stream:
+            os.fsync(stream.fileno())
+        fingerprint = sha(read_bytes(audio_path, AUDIO_LIMIT))
+        levels = require_levels(audio_path, inspect)
+        receipt = {**metadata, "title": title, "script_sha256": sha(script), "mp3_sha256": fingerprint,
+                   "renderer_sha256": sha((ROOT / "render.py").read_bytes()),
+                   "duration_seconds": seconds, "audio_levels": asdict(levels)}
+        store(staging / "receipt.json", json_bytes(receipt))
+        verify(staging, metadata["date"])
+        staging.rename(final)
+        fsync_directory(final.parent)
+    return verify(final, metadata["date"])
+
+
+def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, inspect=measure) -> dict:
     day_dir = Path(config["output_dir"]) / day
     day_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (day_dir / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with lock_day(day_dir):
         final = day_dir / "ready"
         if final.exists():
             return verify(final, day)
@@ -225,50 +276,158 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode) -> 
         if audit["provider_id"] == writer["provider_id"] or audit["text"] != "PASS":
             raise Held("the separate source audit did not pass")
 
-        staging = Path(tempfile.mkdtemp(prefix=".bundle-", dir=day_dir))
-        try:
-            script_path, audio_path = staging / "script.txt", staging / "episode.mp3"
-            store(script_path, script.encode())
-            seconds = mix(config, script_path, audio_path, paper["title"], words)
-            with audio_path.open("rb") as stream:
-                os.fsync(stream.fileno())
-            receipt = {**identity, "paper_id": paper["id"], "paper_url": paper["url"],
-                       "script_sha256": sha(script.encode()), "mp3_sha256": sha(read_bytes(audio_path, 64 * 1024 ** 2)),
-                       "writer_id": writer["provider_id"], "audit_id": audit["provider_id"],
-                       "renderer_sha256": sha((ROOT / "render.py").read_bytes()),
-                       "duration_seconds": seconds}
-            store(staging / "receipt.json", json_bytes(receipt))
-            verify(staging, day)
-            staging.rename(final)
-            fsync_directory(day_dir)
-        finally:
-            if staging.exists():
-                shutil.rmtree(staging)
-        return verify(final, day)
+        metadata = {**identity, "paper_id": paper["id"], "paper_url": paper["url"],
+                    "writer_id": writer["provider_id"], "audit_id": audit["provider_id"]}
+        return publish_bundle(config, final, script.encode(), paper["title"], words, metadata, mix, inspect)
+
+
+def review_source(day_dir: Path, day: str, origin: str) -> tuple[bytes, dict]:
+    if origin == "ready":
+        script, receipt = verified_script(day_dir / "ready", day)
+        status = "audited" if receipt.get("audit_id") else "ready"
+    elif origin == "draft":
+        receipt = json.loads(read_bytes(day_dir / "writer.json", SCRIPT_LIMIT * 2))
+        script = receipt["text"].encode()
+        if len(script) > SCRIPT_LIMIT or sha(script) != receipt.get("text_sha256"):
+            raise Held("the writer draft does not match its receipt")
+        status = "settled_draft"
+        audit_path = day_dir / "audit.json"
+        if audit_path.is_file():
+            audit = json.loads(read_bytes(audit_path, SCRIPT_LIMIT * 2))
+            if audit.get("text") == "HOLD" and audit.get("text_sha256") == sha(b"HOLD"):
+                status = "held_draft"
+    else:
+        raise Held("the review copy has an unknown origin")
+    return script, {"date": day, "origin": origin, "base_script_sha256": sha(script),
+                    "title": receipt.get("title", "Research podcast"), "source_status": status}
+
+
+def edit_script(day_dir: Path, day: str) -> tuple[Path, dict]:
+    final = day_dir / "review"
+    with lock_day(day_dir):
+        if not final.exists():
+            origin = "ready" if (day_dir / "ready").exists() else "draft"
+            script, source = review_source(day_dir, day, origin)
+            with tempfile.TemporaryDirectory(prefix=".review-", dir=day_dir) as work:
+                stage = Path(work) / "review"
+                stage.mkdir(mode=0o700)
+                store(stage / "source.json", json_bytes(source))
+                store(stage / "script.txt", script)
+                stage.rename(final)
+                fsync_directory(day_dir)
+        source = json.loads(read_bytes(final / "source.json", 8192))
+        path = final / "script.txt"
+        if final.is_symlink() or path.is_symlink() or not path.is_file():
+            raise Held("the review script must be a regular local file")
+        return path, source
+
+
+def rerecord(config: dict, day_dir: Path, day: str, *, mix=render_episode, inspect=measure) -> dict:
+    with lock_day(day_dir):
+        if not (day_dir / "review/source.json").is_file():
+            raise Held("create a working script with the edit command first")
+        source = json.loads(read_bytes(day_dir / "review/source.json", 8192))
+        _, current = review_source(day_dir, day, source["origin"])
+        if source["date"] != day or source["base_script_sha256"] != current["base_script_sha256"]:
+            raise Held("the review copy no longer matches its original script")
+        script = read_bytes(day_dir / "review/script.txt", SCRIPT_LIMIT)
+        if b"\0" in script:
+            raise Held("the edited script contains a null character")
+        _, counts = parse_script(script.decode("utf-8-sig"))
+        if counts.keys() != {"Genie", "Samantha"}:
+            raise Held("the edited script requires Genie and Samantha as speaker labels")
+        revision = sha(script)
+        final = day_dir / "revisions" / revision
+        if final.exists():
+            return verify_revision(final, day, revision)
+        final.parent.mkdir(mode=0o700, exist_ok=True)
+        metadata = {"date": day, "script_origin": "manual_edit", "source_audit": "not_run",
+                    "base_script_sha256": source["base_script_sha256"], "revision": revision}
+        return publish_bundle(config, final, script, current["title"], sum(counts.values()), metadata, mix, inspect)
+
+
+def verify_revision(episode: Path, day: str, revision: str) -> dict:
+    receipt = verify(episode, day)
+    if (receipt.get("script_sha256") != revision or receipt.get("revision") != revision
+            or receipt.get("script_origin") != "manual_edit"):
+        raise Held("edited episode does not match its revision ID")
+    return receipt
+
+
+def export_episode(day_dir: Path, day: str, destination: Path, *, revision: str | None = None,
+                   reviewed: bool = False, inspect=measure) -> dict:
+    if destination.suffix.lower() != ".mp3":
+        raise Held("the export filename must end in .mp3")
+    if os.path.lexists(destination):
+        raise Held("the export destination already exists")
+    with lock_day(day_dir):
+        episode = day_dir / "ready"
+        if revision is None:
+            receipt = verify(episode, day)
+        else:
+            if not re.fullmatch(r"[0-9a-f]{64}", revision):
+                raise Held("use the full revision ID returned by rerecord")
+            if not reviewed:
+                raise Held("review the edited script and audio, then export with --reviewed")
+            episode = day_dir / "revisions" / revision
+            receipt = verify_revision(episode, day, revision)
+        audio = read_bytes(episode / "episode.mp3", AUDIO_LIMIT)
+        if sha(audio) != receipt["mp3_sha256"]:
+            raise Held("episode changed while preparing its export")
+        with tempfile.TemporaryDirectory(prefix=".podcast-export-", dir=destination.parent) as work:
+            snapshot = Path(work) / "episode.mp3"
+            store(snapshot, audio)
+            levels = require_levels(snapshot, inspect)
+            if sha(read_bytes(snapshot, AUDIO_LIMIT)) != receipt["mp3_sha256"]:
+                raise Held("the measured export bytes changed")
+            os.link(snapshot, destination)
+            fsync_directory(destination.parent)
+    return {"status": "exported", "path": str(destination), "mp3_sha256": receipt["mp3_sha256"],
+            "audio_levels": asdict(levels)}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["run", "check"])
+    parser.add_argument("action", choices=["run", "check", "edit", "rerecord", "export"])
     parser.add_argument("config", type=Path)
     parser.add_argument("--date", default=datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat())
+    parser.add_argument("--output", type=Path, help="new local MP3 path for export")
+    parser.add_argument("--revision", help="full revision ID to export")
+    parser.add_argument("--reviewed", action="store_true", help="confirm review of the chosen edited episode")
     args = parser.parse_args()
+    if args.action == "export" and args.output is None:
+        parser.error("export requires --output")
+    if args.action != "export" and (args.output is not None or args.revision is not None or args.reviewed):
+        parser.error("--output, --revision and --reviewed are export options")
     try:
         if date.fromisoformat(args.date).isoformat() != args.date:
             raise Held("date must use YYYY-MM-DD")
         config = json.loads(read_bytes(args.config, 16000))
+        day_dir = Path(config["output_dir"]) / args.date
         if args.action == "run":
-            receipt = produce(config, args.date)
+            result = {"status": "ready", **produce(config, args.date)}
+        elif args.action == "check":
+            result = {"status": "ready", **verify(day_dir / "ready", args.date)}
+        elif args.action == "edit":
+            path, source = edit_script(day_dir, args.date)
+            result = {"status": "editable", "path": str(path.resolve()), **source}
+            editor = os.environ.get("VISUAL") or os.environ.get("EDITOR")
+            if editor:
+                subprocess.run([*shlex.split(editor), str(path.resolve())], check=True)
+        elif args.action == "rerecord":
+            result = {"status": "recorded", **rerecord(config, day_dir, args.date)}
+            result["path"] = str((day_dir / "revisions" / result["revision"] / "episode.mp3").resolve())
         else:
-            receipt = verify(Path(config["output_dir"]) / args.date / "ready", args.date)
-        print(json.dumps({"status": "ready", **receipt}))
+            result = export_episode(day_dir, args.date, args.output.absolute(),
+                                    revision=args.revision, reviewed=args.reviewed)
+        print(json.dumps(result, allow_nan=False))
     except FileNotFoundError:
         print(f"not ready for {args.date}: required research packet or verified episode is missing", file=sys.stderr)
         return 1
-    except Held as error:
+    except (Held, ValueError) as error:
         print(f"held for {args.date}: {error}", file=sys.stderr)
         return 1
-    except (ValueError, OSError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:
+    except (OSError, TypeError, KeyError, AttributeError, subprocess.SubprocessError) as error:
         print(f"not ready for {args.date}: {type(error).__name__}", file=sys.stderr)
         return 1
     return 0
