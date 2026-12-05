@@ -6,10 +6,13 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import podcast
+from audio_levels import AudioLevels
 from render import kokoro_chunks, parse_script
 
 
 DAY = "2026-01-02"
+PASS = AudioLevels("speech-levels-v1", -22.0, -1.0, (), (), ())
+FAIL = AudioLevels("speech-levels-v1", -38.0, -18.0, (), (), ("too quiet",))
 
 
 def good_script():
@@ -43,7 +46,7 @@ class WorkflowTests(unittest.TestCase):
         return 600
 
     def run_episode(self):
-        return podcast.produce(self.config, DAY, call=self.writer, mix=self.mix)
+        return podcast.produce(self.config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
 
     def test_ready_bundle_is_idempotent_and_checksums_are_verified(self):
         result = self.run_episode()
@@ -97,6 +100,15 @@ class WorkflowTests(unittest.TestCase):
         self.mix.side_effect = self.fake_mix
         self.run_episode()
         self.assertEqual(self.writer.call_count, 2)
+
+    def test_rejected_audio_holds_daily_publication_and_keeps_the_source_audit(self):
+        with self.assertRaisesRegex(podcast.Held, "too quiet"):
+            podcast.produce(self.config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: FAIL)
+        self.assertFalse((Path(self.config["output_dir"]) / DAY / "ready").exists())
+        receipt = self.run_episode()
+        self.assertEqual(receipt["audio_levels"]["policy"], "speech-levels-v1")
+        self.assertEqual(self.writer.call_count, 2)
+        self.assertEqual(self.mix.call_count, 2)
 
     def test_failed_audit_does_not_render_or_retry(self):
         self.writer.side_effect = [(good_script(), "writer-fixture"), ("HOLD", "audit-fixture")]

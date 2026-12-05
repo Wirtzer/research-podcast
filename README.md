@@ -26,6 +26,24 @@ python3 render.py dialogue.txt preview.mp3 --named-hosts --preview-turns 4
 
 Audio settings and random seeds are fixed. Reproducibility depends on keeping the models and runtimes fixed as well. The script-writing and auditing stages call a language model and their first outputs can vary. Edition receipts retain the script and audio hashes.
 
+## Edit and re-record an episode
+
+```sh
+python3 podcast.py edit config.json --date YYYY-MM-DD
+python3 podcast.py rerecord config.json --date YYYY-MM-DD
+python3 podcast.py export config.json --date YYYY-MM-DD --revision REVISION_ID --reviewed --output episode.mp3
+```
+
+The edit command creates a separate `review/script.txt` from the original episode or the settled writer draft. It opens `VISUAL` or `EDITOR` when configured and prints the path. Edit the dialogue in place and keep the `Genie:` and `Samantha:` labels. Re-recording uses the local voices and returns a revision ID and MP3 path. Save your edits and run it again to keep another version. The original episode and any previous revisions are preserved.
+
+Each revision has a script and audio fingerprint. Listen to the revision and fact-check any changed wording before using `--reviewed`. The edit and re-record commands use no text-generation or audit service. Omit `--revision` and `--reviewed` to export the original episode.
+
+## Check audio before sharing
+
+The daily runner and the re-record command measure the final encoded MP3 before marking it ready. The export command measures the exact copy it is about to save and returns a nonzero status on failure. Check any standalone recording with `python3 audio_levels.py episode.mp3`.
+
+The default policy accepts integrated loudness from -26 to -14 LUFS and true peak at or below -0.5 dBTP. It flags silence of 2 seconds or more below -45 dBFS and a drop of 10 dB or more lasting at least 15 one-second RMS windows relative to a typical louder passage. Timestamps in the level report help locate the issue. These defaults screen this renderer's speech output. Listen for pronunciation, pacing and conversation quality before uploading an MP3.
+
 ## Schedule and share
 
 See [macOS scheduling](launchd/README.md) for native run and verification jobs. Keep the daily listening folder private. After listening, upload selected files to an invite-only podcast host and share the subscriber-specific RSS links. Friends can follow a private feed from the Library in Apple Podcasts using **Follow a Show by URL**. Include **Voice by Underdog Woof (underdog.ai)** in the episode description and observe the voice license. The repository contains no feed credentials or automatic uploads.
