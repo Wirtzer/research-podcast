@@ -1,6 +1,6 @@
 # Research Podcast
 
-Turn the day's top research paper into a two-host podcast. A configured loopback text writer drafts the script and makes a separate source-audit request. The two local voices synthesize the audio. The final MP3 is ready for listening and selective sharing.
+Turn the day's top research paper, your morning newsletter roundup, or a document into a two-host podcast. A configured loopback text writer drafts the script and makes a separate source-audit request. The two local voices synthesize the audio. The final MP3 is ready for listening and selective sharing.
 
 ## Run
 
@@ -45,6 +45,52 @@ Use absolute local paths in `voice-assets.json`. Install these separately from t
 
 The Pocket configuration uses JSON syntax in a `.yaml` file. The Kitten adapter uses the pinned eSpeak fallback. The adapter sends the text to the installed local engines. Juno's default spoken spelling of `doorknob` is `door knob`.
 
+## Newsletter and document episodes
+
+The default profile is `research`. Newsletter and document profiles use the same cast, review, local recording, and export commands. Add the appropriate fields to a separate local config with the same writer and voice settings.
+
+```json
+{
+  "profile": "newsletter",
+  "newsletter_dir": "/path/to/newsletter-artifacts",
+  "newsletter_context": "/path/to/dated-weather-and-markets.json",
+  "allow_source_in_writer": true
+}
+```
+
+The newsletter profile accepts the finalized morning synopsis and topic map for the requested date. It verifies their hashes against a completed producer run. The episode begins with the date, weather, and market moves, then covers the topics in the roundup. Supply weather and markets from a data source in a dated JSON snapshot. The archive's dashboard lacks observation timestamps. If you omit an item, the episode identifies it as unavailable.
+
+```json
+{
+  "date": "2026-01-02",
+  "weather": {
+    "summary": "A clear morning, with a high near 60 degrees Fahrenheit.",
+    "as_of": "2026-01-02T07:30:00-08:00",
+    "source": "Your local forecast"
+  },
+  "markets": {
+    "summary": "The broad-market index added 0.4 percent at the December 31 close.",
+    "as_of": "2025-12-31T13:00:00-08:00",
+    "source": "Your market data feed",
+    "session": "reported_close"
+  }
+}
+```
+
+```json
+{
+  "profile": "document",
+  "episode_id": "reading-notes",
+  "document_path": "/path/to/reading-notes.md",
+  "document_title": "Reading notes",
+  "allow_source_in_writer": true
+}
+```
+
+Document inputs support Markdown, text, and PDFs with extractable text. Install `pypdf` for PDFs. Use a new `episode_id` for a different document or edition on the same day. Both profiles save their verified source before drafting and use it on retries. The newsletter archive is `output_dir/newsletter/DATE`. Document episodes use `output_dir/document/DATE/EPISODE_ID`.
+
+Set `allow_source_in_writer` only when you intend to send the source to the configured text writer for drafting and audit. A loopback endpoint can use a remote provider. Voice synthesis runs locally.
+
 ## Host introductions and pronunciation
 
 Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
@@ -84,6 +130,12 @@ python3 podcast.py export config.json --date YYYY-MM-DD --revision REVISION_ID -
 The edit command creates a separate `review/script.txt` from the original episode or the settled writer draft. It opens `VISUAL` or `EDITOR` when configured and prints the path. Edit the dialogue in place and keep the `Genie:` and `Samantha:` labels. Re-recording uses the local voices and returns a revision ID and MP3 path. Save your edits and run it again to keep another version. The original episode and any previous revisions are preserved.
 
 Each revision has a script and audio fingerprint. Listen to the revision and fact-check any changed wording before using `--reviewed`. The edit and re-record commands use no text-generation or audit service. Omit `--revision` and `--reviewed` to export the original episode.
+
+### Reuse unchanged turns
+
+For a cast-enabled episode, set `audio_reuse_manifest` to an absolute path to a local JSON file with a `files` object mapping absolute runtime file paths to SHA-256 hashes. Pin the launcher and, for a Python worker, invoke and pin its script by absolute path. The bundled adapter also requires its configuration and the model, voice, and tool files it names for the selected cast. Include any remaining dependencies that affect the audio, such as a custom adapter's model files. Verify and update the manifest when you update the runtime.
+
+The first recording fills a bounded, private cache for that episode. Re-recording reuses a WAV only when the voice, spoken text after pronunciation rules, and verified runtime match. Changed turns render again. The workflow assembles a new MP3 and runs the same audio checks. Older episodes can fill the cache on a fresh re-record.
 
 ## Check audio before sharing
 

@@ -89,8 +89,23 @@ def verify_pocket_config(path):
         ]
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("invalid local Pocket model config") from exc
-    for value, label in (*candidates, *optional):
-        local_path(value, f"Pocket {label}")
+    return tuple(local_path(value, f"Pocket {label}") for value, label in (*candidates, *optional))
+
+
+def runtime_asset_paths(config_file, voices):
+    paths = set()
+    for voice in voices:
+        engine = PERSONAS[voice]
+        assets = read_assets(config_file, engine)
+        paths.update(path for path in assets.values() if path.is_file())
+        if engine == "phonon":
+            paths.update(assets["model_dir"] / name for name in ("config.json", "model.q8.gguf", "tokenizer.json"))
+            paths.add(assets["voice_catalog"] / "voices.jsonl")
+        elif engine == "woof":
+            paths.add(assets["model_dir"] / "woof_int8.npz")
+        elif engine == "pocket":
+            paths.update(verify_pocket_config(assets["model_config"]))
+    return paths
 
 
 def read_jobs(jobs_file):

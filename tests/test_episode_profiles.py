@@ -1,0 +1,304 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+import episode_sources
+import podcast
+from test_casting_workflow import cast_script
+from test_workflow import DAY, PASS, good_script
+from turn_cache import runtime_fingerprint
+
+
+def short_script():
+    question = "what did the document say and which example makes the idea clearest? "
+    explanation = "The document describes an ordinary process and uses a preprint to explain the background. "
+    turns = ["Samantha: Hi, I'm Samantha.", "Genie: And I'm Genie."]
+    for index in range(4):
+        prefix = ("Today we'll cover the process and its supporting examples. ", "Hey Genie, ", "", "")[index]
+        turns.extend([f"Samantha: {prefix}{question * 5}", f"Genie: {explanation * 5}"])
+    return "\n".join(line.rstrip() for line in turns)
+
+
+class EpisodeProfileTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.document = self.root / "original-private-path.md"
+        self.document.write_text("# First heading\nAn original private source detail.\n")
+        self.config = {"profile": "document", "document_path": str(self.document), "episode_id": "first-brief",
+                       "document_title": "Original document", "allow_source_in_writer": True,
+                       "output_dir": str(self.root / "episodes"), "writer_model": "fixture-model"}
+        self.call = Mock(side_effect=self.writer)
+        self.mix = Mock(side_effect=self.render)
+
+    @staticmethod
+    def writer(_config, prompt, _nonce):
+        return ("PASS", "audit") if prompt.startswith("Audit") else (short_script(), "writer")
+
+    @staticmethod
+    def render(_config, script, audio, _title, _words):
+        audio.write_bytes(script.read_bytes() + b" mock audio")
+        return 100
+
+    def run_episode(self, config=None):
+        return podcast.produce(config or self.config, DAY, call=self.call, mix=self.mix, inspect=lambda _: PASS)
+
+    def test_research_default_and_explicit_profile_preserve_old_prompt_and_identity_bytes(self):
+        paper = {"date": DAY, "id": "2601.00001", "title": "Synthetic research example",
+                 "url": "https://arxiv.org/abs/2601.00001", "text": "Synthetic evidence only. " * 60}
+        (self.root / f"{DAY}.json").write_text(json.dumps(paper))
+        for cast, hashes in (
+            (None, ("f036c915774ad25f6569db8cab2b5d656cd145fb786d4eff56a2ab72f292d67a",
+                    "6ee4fc2be7c93f70d3d083dc580231b05c724f58f8eed124e737910ca210f98b")),
+            ({"speaker_one": "Zoey", "speaker_two": "Juno"},
+             ("2915ad5fb3f6fec5198ff90514d2ccbcf48ed9b2655b1c261be5eac5b9de2a22",
+              "00846307aac7a8cf7348916a7a808270f37ca0caa03e211c037caa58e30dc825")),
+        ):
+            with self.subTest(cast=cast):
+                output = self.root / ("cast" if cast else "legacy")
+                config = {"paper_dir": str(self.root), "output_dir": str(output), "writer_model": "fixture-model"}
+                script = good_script()
+                identity = {"date": DAY, "writer_model": "fixture-model",
+                            "paper_sha256": "6fbd4f2c124695fdd0379c23e4aedf35c12df67634c16a525ba40bf7c8d3dac6",
+                            "prompt_sha256": "dccbd11d5fda7a09c0e70563cd1545d13dcca34a0cfb6f7fe7696ba960b7293f"}
+                if cast:
+                    config.update(casting=cast, voice_renderer=["voice-fixture"])
+                    identity.update(cast=cast, host_names={"Speaker One": "Zoey", "Speaker Two": "Juno"})
+                    script = cast_script("Zoey", "Juno")
+                self.call.reset_mock()
+                self.call.side_effect = [(script, "writer"), ("PASS", "audit")]
+                self.mix.side_effect = RuntimeError("local failure")
+                with self.assertRaisesRegex(RuntimeError, "local failure"):
+                    self.run_episode(config)
+                seen = tuple(podcast.sha(call.args[1].encode()) for call in self.call.call_args_list)
+                self.assertEqual(seen, hashes)
+                self.assertEqual((output / DAY / "identity.json").read_bytes(), podcast.json_bytes(identity))
+                self.assertFalse((output / DAY / "source.json").exists())
+                self.mix.side_effect = self.render
+                receipt = self.run_episode({**config, "profile": "research"})
+                self.assertNotIn("profile", receipt)
+                self.assertEqual(receipt["paper_id"], paper["id"])
+                self.assertEqual(self.call.call_count, 2)
+
+    def test_document_snapshot_resumes_after_upstream_input_changes_and_stays_private(self):
+        day = Path(self.config["output_dir"], "document", DAY, "first-brief")
+        self.mix.side_effect = RuntimeError("local failure")
+        with self.assertRaisesRegex(RuntimeError, "local failure"):
+            self.run_episode()
+        snapshot = day / "source.json"
+        digest = podcast.sha(snapshot.read_bytes())
+        self.assertEqual(stat.S_IMODE(snapshot.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(day.stat().st_mode), 0o700)
+        for filename in ("identity.json", "writer-intent.json", "writer.json", "audit-intent.json", "audit.json"):
+            self.assertEqual(json.loads((day / filename).read_text())["source_sha256"], digest)
+        self.document.write_text("A different document body.")
+        self.mix.side_effect = self.render
+        receipt = self.run_episode({**self.config, "allow_source_in_writer": False})
+        self.assertEqual(self.call.call_count, 2)
+        self.assertEqual(receipt["source_sha256"], digest)
+        self.assertNotIn("paper_id", receipt)
+        for call in self.call.call_args_list:
+            self.assertIn("An original private source detail", call.args[1])
+            self.assertNotIn(str(self.document), call.args[1])
+            self.assertNotIn("input_sha256", call.args[1])
+            self.assertNotIn("public paper", call.args[1])
+        second = self.run_episode({**self.config, "episode_id": "second-brief"})
+        self.assertNotEqual(second["source_sha256"], digest)
+        self.assertEqual(second["episode_id"], "second-brief")
+        shutil.copytree(day, day.with_name("misplaced"))
+        with self.assertRaisesRegex(podcast.Held, "archive location"):
+            self.run_episode({**self.config, "episode_id": "misplaced"})
+        with snapshot.open("ab") as stream:
+            stream.write(b" ")
+        with self.assertRaisesRegex(podcast.Held, "differs from the episode identity"):
+            podcast.verify(day / "ready", DAY)
+
+    def test_snapshot_tampering_during_audio_render_holds_before_publication(self):
+        day = podcast.episode_directory(self.config, DAY)
+
+        def tamper_and_render(*args):
+            (day / "source.json").write_text("Changed during rendering")
+            return self.render(*args)
+
+        self.mix.side_effect = tamper_and_render
+        with self.assertRaisesRegex(podcast.Held, "differs from the episode identity"):
+            self.run_episode()
+        self.assertFalse((day / "ready").exists())
+
+    def test_only_explicit_consent_can_allow_each_provider_request(self):
+        self.config["allow_source_in_writer"] = "true"
+        with self.assertRaisesRegex(podcast.Held, "allow_source_in_writer"):
+            self.run_episode()
+        day = podcast.episode_directory(self.config, DAY)
+        self.assertFalse((day / "writer-intent.json").exists())
+        self.call.assert_not_called()
+
+        def revoke_after_writer(config, prompt, nonce):
+            config["allow_source_in_writer"] = False
+            return self.writer(config, prompt, nonce)
+
+        self.config["allow_source_in_writer"] = True
+        self.call.side_effect = revoke_after_writer
+        with self.assertRaisesRegex(podcast.Held, "allow_source_in_writer"):
+            self.run_episode()
+        self.assertEqual(self.call.call_count, 1)
+        self.assertTrue((day / "writer.json").exists())
+        self.assertFalse((day / "audit-intent.json").exists())
+        self.config["allow_source_in_writer"] = True
+        self.call.side_effect = self.writer
+        self.run_episode()
+        self.assertEqual(self.call.call_count, 2)
+
+    def test_recover_snapshot_created_before_identity_but_hold_an_orphaned_intent(self):
+        day = podcast.episode_directory(self.config, DAY)
+        store = podcast.store
+
+        def stop_before_identity(path, raw):
+            if path.name == "identity.json":
+                raise RuntimeError("stopped before identity")
+            store(path, raw)
+
+        with patch.object(podcast, "store", side_effect=stop_before_identity):
+            with self.assertRaisesRegex(RuntimeError, "stopped before identity"):
+                self.run_episode()
+        self.call.assert_not_called()
+        snapshot = day / "source.json"
+        original = snapshot.read_bytes()
+        snapshot.write_bytes(original + b" ")
+        with self.assertRaisesRegex(podcast.Held, "source snapshot differs"):
+            self.run_episode()
+        self.call.assert_not_called()
+        snapshot.write_bytes(original)
+        self.run_episode()
+        self.assertEqual(self.call.call_count, 2)
+        other = {**self.config, "episode_id": "other-brief"}
+        other_day = podcast.episode_directory(other, DAY)
+        other_day.mkdir(mode=0o700)
+        (other_day / "writer-intent.json").write_text("{}")
+        with self.assertRaisesRegex(podcast.Held, "identity is missing"):
+            self.run_episode(other)
+        self.assertEqual(self.call.call_count, 2)
+
+    def test_newsletter_uses_ordered_topic_evidence_and_explicit_context_status(self):
+        config = {**self.config, "profile": "newsletter"}
+        topics = [{"topic_id": tag, "canonical_title": title,
+                   "evidence": [{"source_id": f"source-{tag}", "contribution": f"Evidence on {title}"}]}
+                  for tag, title in (("b", "First topic"), ("a", "Second topic"))]
+        packet = {"date": DAY, "profile": "newsletter", "title": "Morning newsletter", "text": "Fixture synopsis.",
+                  "topics": topics, "context": {"weather": {"status": "unavailable"},
+                                                "markets": {"status": "unavailable"}},
+                  "provenance": {"run_id": "private producer receipt"}}
+        with patch.object(episode_sources, "load_source", return_value=packet) as load_source:
+            receipt = self.run_episode(config)
+        load_source.assert_called_once_with(config, DAY, "newsletter")
+        day = Path(config["output_dir"], "newsletter", DAY)
+        self.assertEqual(podcast.verify(day / "ready", DAY), receipt)
+        self.assertEqual((day / "source.json").read_bytes(), podcast.json_bytes(packet))
+        writer, audit = (call.args[1] for call in self.call.call_args_list)
+        self.assertIn("then cover weather, then markets", writer)
+        self.assertIn("weather, markets, and every topic in checklist order", audit)
+        for prompt in writer, audit:
+            self.assertLess(prompt.index("First topic"), prompt.index("Second topic"))
+            self.assertIn('"weather": {"status": "unavailable"}', prompt)
+            self.assertIn('"markets": {"status": "unavailable"}', prompt)
+            self.assertNotIn("private producer receipt", prompt)
+
+    def test_cli_check_edit_rerecord_and_export_use_the_document_archive(self):
+        config_path = self.root / "config.json"
+        config_path.write_bytes(podcast.json_bytes(self.config))
+        day = podcast.episode_directory(self.config, DAY)
+        expected = self.run_episode()
+        self.config.pop("allow_source_in_writer")
+        config_path.write_bytes(podcast.json_bytes(self.config))
+        rerecord, export = podcast.rerecord, podcast.export_episode
+
+        def cli(action, *options):
+            arguments = ["podcast.py", action, str(config_path), "--date", DAY, *options]
+            output = io.StringIO()
+            with patch.object(sys, "argv", arguments), patch.dict(os.environ, {"VISUAL": "", "EDITOR": ""}):
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(podcast.main(), 0)
+            return json.loads(output.getvalue())
+
+        def record(*args):
+            return rerecord(*args, mix=self.mix, inspect=lambda _: PASS)
+
+        def save(*args, **kwargs):
+            return export(*args, **kwargs, inspect=lambda _: PASS)
+
+        with (patch.object(podcast, "rerecord", side_effect=record),
+              patch.object(podcast, "export_episode", side_effect=save)):
+            self.assertEqual(cli("check")["source_sha256"], expected["source_sha256"])
+            self.assertEqual(Path(cli("edit")["path"]), (day / "review/script.txt").resolve())
+            receipt = cli("rerecord")
+            self.assertEqual(receipt["source_sha256"], expected["source_sha256"])
+            self.assertEqual(receipt["source_audit"], "not_run")
+            output = self.root / "export.mp3"
+            cli("export", "--output", str(output), "--revision", receipt["revision"], "--reviewed")
+            self.assertEqual(podcast.sha(output.read_bytes()), receipt["mp3_sha256"])
+        self.assertEqual(self.call.call_count, 2)
+
+    def test_cast_runtime_is_opt_in_and_binds_the_rerecord_revision(self):
+        asset = self.root / "asset"
+        asset.touch(mode=0o700)
+        manifest = self.root / "manifest.json"
+
+        def update_asset(data):
+            asset.write_bytes(data)
+            manifest.write_bytes(podcast.json_bytes({"files": {str(asset): podcast.sha(data)}}))
+
+        update_asset(b"runtime one")
+        config = {**self.config, "casting": {"speaker_one": "Zoey", "speaker_two": "Juno"},
+                  "voice_renderer": [str(asset)], "audio_reuse_manifest": str(manifest)}
+        self.call.side_effect = [(cast_script("Zoey", "Juno"), "writer"), ("PASS", "audit")]
+        first = self.run_episode(config)
+        day = podcast.episode_directory(config, DAY)
+        runtime = runtime_fingerprint(manifest, config["voice_renderer"])
+        self.assertEqual(first["voice_runtime_sha256"], runtime)
+        self.assertEqual(self.mix.call_args.args[0]["turn_cache"], str(day / ".turn-cache"))
+        with patch.object(podcast.CastCancellation, "run") as run, \
+                patch.object(podcast.subprocess, "check_output", return_value=b"100"):
+            render_config = self.mix.call_args.args[0]
+            podcast.render_episode(render_config, day / "ready/script.txt", day / "tmp.mp3", "Fixture", 500)
+        command = run.call_args.args[0]
+        for flag, value in (("--turn-cache", str(day / ".turn-cache")), ("--voice-runtime-sha256", runtime),
+                            ("--voice-runtime-manifest", str(manifest))):
+            self.assertEqual(command[command.index(flag) + 1], value)
+        podcast.edit_script(day, DAY)
+
+        def record(config):
+            return podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
+
+        legacy = record({key: value for key, value in config.items() if key != "audio_reuse_manifest"})
+        self.assertNotIn("voice_runtime_sha256", legacy)
+        self.assertNotIn("turn_cache", self.mix.call_args.args[0])
+        revision = record(config)
+        self.assertNotEqual(legacy["revision"], revision["revision"])
+        self.assertEqual(revision, record(config))
+        asset.write_bytes(b"unverified change")
+        with self.assertRaisesRegex(ValueError, "manifest could not be verified"):
+            record(config)
+        update_asset(b"runtime two")
+        second = record(config)
+        self.assertNotEqual(second["revision"], revision["revision"])
+        changed = day / "revisions" / second["revision"]
+        (changed / "receipt.json").write_bytes(podcast.json_bytes({**second, "voice_runtime_sha256": runtime}))
+        with self.assertRaisesRegex(podcast.Held, "does not match its revision ID"):
+            podcast.verify_revision(changed, DAY, second["revision"])
+        self.assertEqual(self.call.call_count, 2)
+
+    def test_unsafe_document_id_is_rejected_before_creating_an_archive(self):
+        for episode_id in (None, "", "../escape", "Uppercase", "double--hyphen", "a" * 65):
+            with self.subTest(episode_id=episode_id), self.assertRaisesRegex(podcast.Held, "episode_id"):
+                self.run_episode({**self.config, "episode_id": episode_id})
+        self.call.assert_not_called()
+        self.assertFalse(Path(self.config["output_dir"]).exists())
