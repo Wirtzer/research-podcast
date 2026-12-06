@@ -6,7 +6,7 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 Open the [listening page](https://wirtzer.github.io/research-podcast/) for sound-on audio players.
 
-### Research paper · Zoey and Danny
+### Research paper · Zoey and Easton
 
 A short exchange on why a long-context model can miss an answer in the middle of its input.
 
