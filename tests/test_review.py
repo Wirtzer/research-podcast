@@ -9,8 +9,10 @@ from audio_levels import AudioLevels
 from pronunciation import load_pronunciations, remember, speech_transform
 
 DAY = "2026-01-02"
-SCRIPT = ("Genie: I'm Genie. Today we will cover the setup, measurements, and limits. I have a result.\n"
-          "Samantha: I'm Samantha. What did the researchers find?\n")
+SCRIPT = ("Genie: Hi, I'm Genie.\n"
+          "Samantha: And I'm Samantha.\n"
+          "Genie: Today we will cover the setup, measurements, and limits. I have a result.\n"
+          "Samantha: What did the researchers find?\n")
 GOOD = AudioLevels("speech-levels-v1", -22.0, -1.0, (), (), ())
 QUIET = AudioLevels("speech-levels-v1", -35.0, -19.0, (), (), ("too quiet",))
 
@@ -186,7 +188,7 @@ class ReviewTests(unittest.TestCase):
     def test_edited_episode_cannot_skip_its_opening_check(self):
         self.make_draft()
         edit, _ = podcast.edit_script(self.day, DAY)
-        edit.write_text(SCRIPT.replace("I'm Genie. ", ""))
+        edit.write_text(SCRIPT.replace("Hi, I'm Genie.", "Hello."))
         with self.assertRaisesRegex(podcast.Held, "introduce themselves"):
             podcast.rerecord({}, self.day, DAY, mix=self.mix, inspect=self.inspect)
 

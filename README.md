@@ -17,7 +17,7 @@ The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for 
 
 ## Host introductions and pronunciation
 
-Keep the `Genie:` and `Samantha:` script labels as local voice assignments. Set `host_names` in `config.json` to choose spoken display names, for example `{"Genie": "Morgan", "Samantha": "Sam"}`. Both hosts introduce themselves in the first two turns. Use “Today” or “In this episode” to preview the specific topics before the discussion. The daily writer and the review workflow both check the opening.
+Keep the `Genie:` and `Samantha:` script labels as local voice assignments. Set `host_names` in `config.json` to choose spoken display names, for example `{"Genie": "Morgan", "Samantha": "Sam"}`. Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening.
 
 Spell `arXiv` in the transcript. Both voices render it as “archive” without adding a pronunciation announcement. To remember a confirmed correction, choose a local JSON file and set its path in the `pronunciations` field in `config.json`.
 

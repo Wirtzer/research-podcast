@@ -18,11 +18,10 @@ FAIL = AudioLevels("speech-levels-v1", -38.0, -18.0, (), (), ("too quiet",))
 def good_script():
     explanation = "The researchers measured a small effect in a controlled setting and reported uncertainty. "
     question = "Which conditions were measured and what did the evaluation actually establish? "
-    turns = []
+    turns = ["Samantha: Hi, I'm Samantha.", "Genie: And I'm Genie."]
     for index in range(5):
-        genie = "I'm Genie. " if index == 0 else ""
-        samantha = "I'm Samantha. Today we will cover the setup, measurements, and limits. " if index == 0 else ""
-        turns.extend([f"Samantha: {samantha}{question * 13}", f"Genie: {genie}{explanation * 13}"])
+        preview = "Today we will cover the setup, measurements, and limits. " if index == 0 else ""
+        turns.extend([f"Samantha: {preview}{question * 13}", f"Genie: {explanation * 13}"])
     return "\n".join(line.rstrip() for line in turns)
 
 
@@ -143,7 +142,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreater(len(chunks), 1)
         self.assertEqual(" ".join(chunks), text.strip())
         turns, counts = parse_script(good_script())
-        self.assertEqual(len(turns), 10)
+        self.assertEqual(len(turns), 12)
         self.assertEqual(set(counts), {"Genie", "Samantha"})
 
 

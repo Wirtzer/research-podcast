@@ -18,13 +18,26 @@ class OpeningTests(unittest.TestCase):
 
     def test_missing_or_wrong_introduction_holds(self):
         with self.assertRaisesRegex(podcast.Held, "introduce themselves as Genie"):
-            self.validate(SCRIPT.replace("I'm Genie. ", ""))
+            self.validate(SCRIPT.replace("Hi, I'm Genie.", "Hello."))
         with self.assertRaisesRegex(podcast.Held, "introduce themselves as Sam"):
             self.validate(SCRIPT, {"Samantha": "Sam"})
 
     def test_introductions_alone_do_not_pass_without_preview(self):
         with self.assertRaisesRegex(podcast.Held, "preview what this episode"):
             self.validate(SCRIPT.replace("Today we will cover the setup, measurements, and limits. ", ""))
+
+    def test_topic_before_second_host_is_rejected(self):
+        preview = "Today we will cover the setup, measurements, and limits."
+        legacy = ("Genie: I'm Genie. " + preview + "\nSamantha: I'm Samantha.\n"
+                  "Genie: Here is the main result.")
+        with self.assertRaisesRegex(podcast.Held, "standalone"):
+            self.validate(legacy)
+
+    def test_preview_must_be_the_third_turn(self):
+        lines = SCRIPT.splitlines()
+        shifted = "\n".join([*lines[:2], "Genie: Why does this matter?", lines[2]])
+        with self.assertRaisesRegex(podcast.Held, "third turn"):
+            self.validate(shifted)
 
     def test_renderer_handles_printed_arxiv_without_narrated_instructions(self):
         transform = speech_transform(load_pronunciations())
