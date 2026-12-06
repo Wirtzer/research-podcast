@@ -1,6 +1,6 @@
 Speaker One: Hi, I’m Zoey.
-Speaker Two: And I’m Danny.
-Speaker One: We’re looking at why an AI can miss an answer in the middle of a long document. Danny, how did researchers test that?
+Speaker Two: And I’m Easton.
+Speaker One: We’re looking at why an AI can miss an answer in the middle of a long document. Easton, how did researchers test that?
 Speaker Two: The researchers placed the answer passage at different points among other documents, then asked the same question.
 Speaker One: So just moving that passage changed the result?
 Speaker Two: Exactly. Models often found it at the beginning or end, but struggled when it sat in the middle.
