@@ -189,7 +189,8 @@ class NewsletterSourceTests(unittest.TestCase):
         self.config["newsletter_context"] = str(self.context)
         observation = {"summary": "It is raining at the airport.", "source": "Weather station",
                        "as_of": "2025-12-04T07:00:00-08:00"}
-        for weather in (observation, {**observation, "kind": "observation"}):
+        for weather in (observation, {**observation, "kind": "observation"},
+                        {**observation, "kind": "observation", "as_of": "2025-12-03T18:00:00-08:00"}):
             with self.subTest(weather=weather):
                 write_json(self.context, {"date": DAY, "weather": weather})
                 packet = self.load()
@@ -230,7 +231,7 @@ class NewsletterSourceTests(unittest.TestCase):
         fields = {"summary": "Fixture summary", "source": "Fixture source"}
         for data in (
             {"date": "2025-12-05"},
-            {"date": DAY, "weather": {**fields, "as_of": "2025-12-04T00:00:00Z"}},
+            {"date": DAY, "weather": {**fields, "kind": "forecast", "as_of": "2025-12-04T00:00:00Z"}},
             {"date": DAY, "weather": {**fields, "as_of": "2035-12-04T07:00:00-08:00"}},
             {"date": DAY, "weather": {**fields, "as_of": "2025-12-04T09:00:00"}},
             {"date": DAY, "markets": {**fields, "as_of": "2025-12-04T11:00:00-05:00", "session": "reported_close"}},

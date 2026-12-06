@@ -226,7 +226,7 @@ class EpisodeProfileTests(unittest.TestCase):
 
     def test_new_newsletter_opening_is_required_for_produce_and_rerecord(self):
         prefix = "It's Friday, January second. And this is your Daily Briefing."
-        preview = "We'll look at why a commute can change how a neighborhood grows."
+        preview = "How are U.S. commuters adapting to longer trips?"
         legacy_preview = "Today we'll cover the process and its supporting examples."
         baseline = short_script()
         script = baseline.replace(legacy_preview, f"{prefix} {preview}").replace("It's Friday", "It’s Friday")

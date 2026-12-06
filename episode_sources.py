@@ -234,13 +234,13 @@ def _context_entry(row, name, day, now, *, legacy):
         raise ValueError(f"{name} observation timestamp is in the future")
     result = {"status": "available", "summary": summary, "as_of": timestamp, "source": source}
     if name == "weather":
+        kind = row.get("kind")
+        if not legacy and kind in (None, "observation"):
+            return {"status": "unavailable"}
         if observed.astimezone(PACIFIC).date() != day:
             raise ValueError("weather observation belongs to another edition date")
         if legacy:
             return result
-        kind = row.get("kind")
-        if kind is None or kind == "observation":
-            return {"status": "unavailable"}
         if kind != "forecast":
             raise ValueError("weather kind must be forecast or observation")
         return {**result, "kind": kind}
