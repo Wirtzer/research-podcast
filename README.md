@@ -2,6 +2,53 @@
 
 Turn the day's top research paper, your morning newsletter roundup, or a document into a two-host podcast. A configured loopback text writer drafts the script and makes a separate source-audit request. The two local voices synthesize the audio. The final MP3 is ready for listening and selective sharing.
 
+## How it works
+
+```mermaid
+flowchart TD
+    accTitle: From source material to a two-host podcast
+    accDescr: A research paper, newsletter roundup or document enters the episode runner. The writer drafts dialogue and a separate audit checks it. Local voices record the script. Audio checks gate the MP3. A listener can edit a working copy and re-record it.
+
+    research["Research agent<br/>Final paper packet"]
+    newsletter["Newsletter<br/>Roundup and daily context"]
+    document["Document<br/>Text, Markdown or PDF"]
+    intake["Verify the source<br/>Save the two hosts"]
+    writer["Write two-host dialogue"]
+    audit("Audit against the source")
+    draftHold["Hold the draft for review"]
+    render["Record with local voices<br/>Apply pronunciation rules"]
+    mix["Assemble the MP3"]
+    levels("Check loudness, peaks and silence")
+    audioHold["Hold audio for review"]
+    ready["Verified local episode<br/>MP3, transcript and receipt"]
+    listen["Listen before sharing"]
+    edit["Edit a copy of the script"]
+    share(["Export for private sharing"])
+
+    research --> intake
+    newsletter --> intake
+    document --> intake
+    intake --> writer --> audit
+    audit -->|Pass| render
+    audit -->|Hold| draftHold
+    render --> mix --> levels
+    levels -->|Pass| ready
+    levels -->|Flagged| audioHold
+    ready --> listen
+    listen --> share
+    listen --> edit
+    edit -->|Re-record| render
+
+    classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
+    classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
+    classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
+    class research,newsletter,document source
+    class audit,levels,draftHold,audioHold gate
+    class ready,share output
+```
+
+The research agent can hand off the final paper as a [paper packet](#run). See [newsletter and document inputs](#newsletter-and-document-episodes) for the other entry points. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
+
 ## Run
 
 1. Supply a finalized paper packet as `paper-packets/YYYY-MM-DD.json` with string fields `date`, `id`, `title`, `url` and `text`. The URL must be the canonical public arXiv abstract URL and the text must be the extracted paper. For an existing compatible Genie/OpenClaw digest, replace `paper_dir` with a `source_command` array of the form `["python3", "/path/to/digest_source.py", "/path/to/openclaw"]`. The runner appends the date. Install `pypdf` in the adapter's Python. The adapter reads the producer's verified release and checks the rank-one PDF against its hash.
