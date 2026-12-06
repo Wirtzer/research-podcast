@@ -20,6 +20,10 @@ import sys
 from tempfile import TemporaryDirectory
 import wave
 
+# The workflow uses Python's isolated mode for the renderer.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from pronunciation import load_pronunciations, speech_transform
+
 FFMPEG = os.environ.get("PODCAST_FFMPEG", "ffmpeg")
 NODE = os.environ.get("PODCAST_NODE", "node")
 SAMPLE_RATE = 24000
@@ -188,6 +192,7 @@ def main() -> int:
     parser.add_argument("script", type=Path, help="UTF-8 dialogue file")
     parser.add_argument("output", type=Path, help="new MP3 path")
     parser.add_argument("--title", default="Two-voice podcast", help="MP3 title metadata")
+    parser.add_argument("--pronunciations", type=Path, help="local JSON dictionary of spoken spellings")
     parser.add_argument("--preview-turns", type=int, help="render only the first N turns")
     parser.add_argument("--named-hosts", action="store_true",
                         help="require Genie and Samantha labels and keep their assigned voices")
@@ -217,7 +222,9 @@ def main() -> int:
             os.environ[name] = "1"
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
         with TemporaryDirectory(prefix=".podcast-", dir=destination.parent) as directory:
-            result = build_audio(turns, genie, Path(directory), args.title)
+            speak = speech_transform(load_pronunciations(args.pronunciations))
+            spoken_turns = [Turn(turn.speaker, speak(turn.text)) for turn in turns]
+            result = build_audio(spoken_turns, genie, Path(directory), args.title)
             # The temporary file is on the destination filesystem. Publish without clobbering.
             os.link(result, destination)
         print(f"Saved {destination}")

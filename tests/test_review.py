@@ -6,9 +6,11 @@ from unittest.mock import Mock
 
 import podcast
 from audio_levels import AudioLevels
+from pronunciation import load_pronunciations, remember, speech_transform
 
 DAY = "2026-01-02"
-SCRIPT = "Genie: I have a result.\nSamantha: What did the researchers find?\n"
+SCRIPT = ("Genie: I'm Genie. Today we will cover the setup, measurements, and limits. I have a result.\n"
+          "Samantha: I'm Samantha. What did the researchers find?\n")
 GOOD = AudioLevels("speech-levels-v1", -22.0, -1.0, (), (), ())
 QUIET = AudioLevels("speech-levels-v1", -35.0, -19.0, (), (), ("too quiet",))
 
@@ -146,8 +148,56 @@ class ReviewTests(unittest.TestCase):
         self.assertNotEqual(first["revision"], second["revision"])
         first_bundle = self.day / "revisions" / first["revision"]
         self.assertEqual((first_bundle / "script.txt").read_text(), SCRIPT)
-        self.assertEqual(first["revision"], podcast.sha(SCRIPT.encode()))
+        self.assertEqual(first["script_sha256"], podcast.sha(SCRIPT.encode()))
+        self.assertEqual(first["revision"],
+                         podcast.revision_id(first["script_sha256"], first["pronunciations_sha256"]))
         (first_bundle / "episode.mp3").write_bytes(b"changed")
         with self.assertRaisesRegex(podcast.Held, "differ from their receipt"):
             podcast.export_episode(self.day, DAY, self.root / "share.mp3",
                                    revision=first["revision"], reviewed=True, inspect=self.inspect)
+
+    def test_confirmed_correction_survives_and_rebuilds_identical_script(self):
+        self.make_draft()
+        edit, _ = podcast.edit_script(self.day, DAY)
+        edit.write_text(SCRIPT.replace("I have a result.", "I have an arXiv result."))
+        path = self.root / "pronunciations.json"
+        remember(path, "Tiago", "tee AH go")
+        seen = []
+
+        def mix(config, transcript, target, _title, _words):
+            transform = speech_transform(load_pronunciations(config["pronunciations"]))
+            raw = transcript.read_text()
+            seen.append(raw)
+            target.write_bytes(transform(raw).encode())
+            return 15.0
+
+        config = {"pronunciations": str(path)}
+        first = podcast.rerecord(config, self.day, DAY, mix=mix, inspect=self.inspect)
+        remember(path, "ARXIV", "ar kive")
+        self.assertEqual(load_pronunciations(path)["tiago"], "tee AH go")
+        second = podcast.rerecord(config, self.day, DAY, mix=mix, inspect=self.inspect)
+        self.assertEqual(first["script_sha256"], second["script_sha256"])
+        self.assertNotEqual(first["pronunciations_sha256"], second["pronunciations_sha256"])
+        self.assertNotEqual(first["revision"], second["revision"])
+        self.assertEqual(len(seen), 2)
+        self.assertIn("arXiv", seen[0])
+        self.assertIn("ar kive", (self.day / "revisions" / second["revision"] / "episode.mp3").read_text())
+
+    def test_edited_episode_cannot_skip_its_opening_check(self):
+        self.make_draft()
+        edit, _ = podcast.edit_script(self.day, DAY)
+        edit.write_text(SCRIPT.replace("I'm Genie. ", ""))
+        with self.assertRaisesRegex(podcast.Held, "introduce themselves"):
+            podcast.rerecord({}, self.day, DAY, mix=self.mix, inspect=self.inspect)
+
+    def test_legacy_revision_can_still_be_verified(self):
+        script = SCRIPT.encode()
+        digest = podcast.sha(script)
+        audio = b"legacy fixture"
+        episode = self.day / "revisions" / digest
+        episode.mkdir(parents=True)
+        (episode / "script.txt").write_bytes(script)
+        (episode / "episode.mp3").write_bytes(audio)
+        (episode / "receipt.json").write_text(json.dumps({"date": DAY, "script_origin": "manual_edit",
+            "revision": digest, "script_sha256": digest, "mp3_sha256": podcast.sha(audio)}))
+        self.assertEqual(podcast.verify_revision(episode, DAY, digest)["revision"], digest)
