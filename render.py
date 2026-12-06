@@ -27,6 +27,7 @@ import wave
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from casting import SPEAKER_LABELS, VOICE_POOL, voice_renderer_command
 from pronunciation import load_pronunciations, speech_transform
+from turn_cache import TurnCache
 
 FFMPEG = os.environ.get("PODCAST_FFMPEG", "ffmpeg")
 NODE = os.environ.get("PODCAST_NODE", "node")
@@ -221,20 +222,35 @@ def build_audio(turns: list[Turn], genie: str, scratch: Path, title: str) -> Pat
 
 def build_cast_audio(turns: list[Turn], cast: dict[str, str], command: list[str],
                      pronunciations: dict[str, str], scratch: Path, title: str,
-                     cancellation: CastCancellation) -> Path:
+                     cancellation: CastCancellation, cache: TurnCache | None = None,
+                     manifest_path: Path | None = None) -> Path:
     if len(turns) > 9999:
         raise ValueError("--cast supports at most 9999 turns")
+    if cache is not None:
+        cache.verify_runtime(manifest_path, command, cast.values(), cancellation.check)
     clips = [[] for _ in turns]
+    pending = []
     for position, (speaker, voice) in enumerate(cast.items(), 1):
         rules = {"doorknob": "door knob", **pronunciations} if voice == "Juno" else pronunciations
         speak = speech_transform(rules)
         output_dir = scratch / f"voice-{position}"
         jobs = []
         for index, turn in enumerate(turns, 1):
-            if turn.speaker == speaker:
-                key = f"{index:04}"
-                jobs.append({"id": key, "text": speak(turn.text)})
-                clips[index - 1].append(output_dir / f"{key}.wav")
+            if turn.speaker != speaker:
+                continue
+            job_id = f"{index:04}"
+            spoken = speak(turn.text)
+            output = output_dir / f"{job_id}.wav"
+            if cache is not None:
+                cancellation.check()
+                key = cache.key(voice, spoken)
+                cached = scratch / f"cached-{job_id}.wav"
+                if cache.restore(key, cached):
+                    clips[index - 1].append(cached)
+                    continue
+                pending.append((key, output))
+            jobs.append({"id": job_id, "text": spoken})
+            clips[index - 1].append(output)
         if not jobs:
             continue
 
@@ -257,7 +273,11 @@ def build_cast_audio(turns: list[Turn], cast: dict[str, str], command: list[str]
                              f"(missing: {sorted(missing)}, unexpected: {sorted(unexpected)})")
 
     comment = JUNO_CREDIT if "Juno" in cast.values() else None
-    return assemble_audio(turns, clips, scratch, title, comment, cancellation)
+    result = assemble_audio(turns, clips, scratch, title, comment, cancellation)
+    if cache is not None:
+        cache.verify_runtime(manifest_path, command, cast.values(), cancellation.check)
+        cache.save(pending, cancellation.check)
+    return result
 
 
 def assemble_audio(turns: list[Turn], clips: list[list[Path]], scratch: Path, title: str,
@@ -314,6 +334,9 @@ def main() -> int:
     mode.add_argument("--cast", nargs=2, choices=VOICE_POOL, metavar="VOICE",
                       help="assign voices to Speaker One and Speaker Two in order")
     parser.add_argument("--voice-renderer-json", help="local voice renderer command as a JSON array")
+    parser.add_argument("--turn-cache", type=Path, help="private episode directory for cast turn reuse")
+    parser.add_argument("--voice-runtime-sha256", help="verified runtime digest for cast turn reuse")
+    parser.add_argument("--voice-runtime-manifest", type=Path, help="local file hashes for the cast runtime")
     args = parser.parse_args()
     if args.preview_turns is not None and args.preview_turns < 1:
         parser.error("--preview-turns must be positive")
@@ -321,6 +344,11 @@ def main() -> int:
         parser.error("--cast and --voice-renderer-json must be used together")
     if args.cast and args.cast[0] == args.cast[1]:
         parser.error("--cast requires two distinct voices")
+    cache_flags = [args.turn_cache, args.voice_runtime_sha256, args.voice_runtime_manifest]
+    if any(flag is not None for flag in cache_flags) and None in cache_flags:
+        parser.error("--turn-cache, --voice-runtime-sha256, and --voice-runtime-manifest must be used together")
+    if args.turn_cache is not None and not args.cast:
+        parser.error("--turn-cache requires --cast")
     try:
         source = args.script.resolve()
         destination = args.output.absolute()
@@ -352,12 +380,13 @@ def main() -> int:
             os.environ[name] = "1"
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
         cancellation = CastCancellation() if cast else None
+        cache = TurnCache(args.turn_cache, args.voice_runtime_sha256) if args.turn_cache is not None else None
         signals = cancellation.listen() if cancellation else nullcontext()
         with signals, TemporaryDirectory(prefix=".podcast-", dir=destination.parent) as directory:
             pronunciations = load_pronunciations(args.pronunciations)
             if cast:
                 result = build_cast_audio(turns, cast, command, pronunciations, Path(directory), args.title,
-                                          cancellation)
+                                          cancellation, cache, args.voice_runtime_manifest)
                 cancellation.check()
             else:
                 speak = speech_transform(pronunciations)
