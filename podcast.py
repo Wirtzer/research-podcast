@@ -334,7 +334,7 @@ def cast_names(cast: dict[str, str]) -> dict[str, str]:
 
 
 def receipt_cast(receipt: dict) -> dict[str, str] | None:
-    return validate_cast(receipt["cast"]) if "cast" in receipt else None
+    return validate_cast(receipt["cast"], archived=True) if "cast" in receipt else None
 
 
 def receipt_runtime(receipt: dict) -> str | None:
@@ -357,10 +357,12 @@ def configured_voice_runtime(config: dict, cast: dict | None) -> str | None:
     return runtime_fingerprint(path, voice_renderer_command(config.get("voice_renderer")), cast.values())
 
 
-def requested_cast(config: dict) -> dict[str, str] | str | None:
+def requested_cast(config: dict, *, recorded: dict[str, str] | None = None) -> dict[str, str] | str | None:
     if "casting" not in config:
         return None
     request = config["casting"]
+    if recorded is not None and request == recorded:
+        return recorded
     return "random" if request == "random" else validate_cast(request)
 
 
@@ -503,7 +505,9 @@ def render_episode(config: dict, script: Path, audio: Path, title: str, words: i
     command = [subsystem, "-I", "-B", ROOT / "render.py", script, audio, "--title", title]
     if cast := config.get("cast"):
         renderer = voice_renderer_command(config.get("voice_renderer"))
-        command.extend(("--cast", *(cast[slot] for slot in SPEAKER_SLOTS),
+        voices = tuple(cast[slot] for slot in SPEAKER_SLOTS)
+        cast_flag = "--cast" if all(voice in VOICE_POOL for voice in voices) else "--archived-cast"
+        command.extend((cast_flag, *voices,
                         "--voice-renderer-json", json.dumps(renderer)))
         if runtime := config.get("voice_runtime_sha256"):
             command.extend(("--turn-cache", config["turn_cache"], "--voice-runtime-sha256", runtime,
@@ -828,10 +832,10 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
     day_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     with lock_day(day_dir):
         final = day_dir / "ready"
-        request = requested_cast(config)
         if final.exists():
             receipt = verify(final, day, scope=scope)
-            require_matching_cast(request, receipt_cast(receipt))
+            cast = receipt_cast(receipt)
+            require_matching_cast(requested_cast(config, recorded=cast), cast)
             return receipt
 
         previous = read_day_identity(day_dir, day)
@@ -840,6 +844,7 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
         ))
         model = config["writer_model"]
         cast = receipt_cast(previous) if previous is not None else None
+        request = requested_cast(config, recorded=cast)
         if cast is None and request is not None:
             if previous is not None or has_attempt or any((day_dir / name).exists() for name in (
                 "review", "revisions"
@@ -1041,7 +1046,7 @@ def rerecord(config: dict, day_dir: Path, day: str, *, mix=render_episode, inspe
         cast = receipt_cast(current)
         require_review_source(source, current)
         if cast is not None:
-            require_matching_cast(requested_cast(config), cast)
+            require_matching_cast(requested_cast(config, recorded=cast), cast)
         script = read_bytes(day_dir / "review/script.txt", SCRIPT_LIMIT)
         if b"\0" in script:
             raise Held("the edited script contains a null character")

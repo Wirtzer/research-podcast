@@ -1,16 +1,18 @@
 """Shared names and configuration for casting the two podcast speakers."""
 
-VOICE_POOL = ("Zoey", "Juno", "Alba", "Danny")
+VOICE_POOL = ("Zoey", "Juno", "Alba", "Easton")
+RENDER_VOICES = (*VOICE_POOL, "Danny")
 SPEAKER_SLOTS = ("speaker_one", "speaker_two")
 SPEAKER_LABELS = ("Speaker One", "Speaker Two")
 
 
-def validate_cast(value: object) -> dict[str, str]:
+def validate_cast(value: object, *, archived: bool = False) -> dict[str, str]:
     if not isinstance(value, dict) or value.keys() != set(SPEAKER_SLOTS):
         raise ValueError("casting must specify speaker_one and speaker_two")
     one, two = (value[slot] for slot in SPEAKER_SLOTS)
-    if one not in VOICE_POOL or two not in VOICE_POOL:
-        raise ValueError("speaker voices must be Zoey, Juno, Alba, or Danny")
+    allowed = RENDER_VOICES if archived else VOICE_POOL
+    if one not in allowed or two not in allowed:
+        raise ValueError("speaker voices must be Zoey, Juno, Alba, or Easton")
     if one == two:
         raise ValueError("the two speakers must have distinct voices")
     return dict(zip(SPEAKER_SLOTS, (one, two)))

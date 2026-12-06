@@ -62,6 +62,7 @@
     .description { margin-bottom: 1.6rem; }
     audio { display: block; width: 100%; margin: auto 0 1rem; }
     .links { display: flex; flex-wrap: wrap; gap: .45rem 1.2rem; font-size: .9rem; }
+    .voice-models { margin-top: 2.5rem; color: var(--muted); font-size: .9rem; }
     a { color: var(--accent, var(--research)); text-underline-offset: .15em; }
     a:focus-visible { outline: 2px solid var(--accent, var(--research)); outline-offset: .22em; }
     @media (max-width: 44rem) { .clips { grid-template-columns: 1fr; } }
@@ -89,7 +90,7 @@
       <section class="clip" id="briefing" aria-labelledby="briefing-title">
         <h2 id="briefing-title">Daily Briefing</h2>
         <p class="cast">Alba and Juno</p>
-        <p class="description">An archived December 5, 2024 evening briefing on New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai).</p>
+        <p class="description">An archived December 5, 2024 evening briefing on New York wind, the closing market, and NASA’s Artemis update.</p>
         <audio controls preload="metadata" aria-label="Daily Briefing sample with Alba and Juno" src="samples/newsletter.mp3?v=2"></audio>
         <div class="links">
           <a href="samples/newsletter.mp3?v=2" download>Download MP3</a>
@@ -98,6 +99,10 @@
         </div>
       </section>
     </div>
+    <footer class="voice-models">
+      <p><strong>Voice models</strong></p>
+      <p>Zoey and Easton use Phonon. Alba uses Pocket TTS. Juno’s credit is <a href="https://underdog.ai/">Voice by Underdog Woof</a>.</p>
+    </footer>
   </main>
 </body>
 </html>

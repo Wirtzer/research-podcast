@@ -13,7 +13,8 @@ import sys
 import tempfile
 import wave
 
-PERSONAS = {"Zoey": "phonon", "Juno": "woof", "Alba": "pocket", "Danny": "kitten"}
+PERSONAS = {"Zoey": "phonon", "Easton": "phonon", "Juno": "woof", "Alba": "pocket", "Danny": "kitten"}
+EASTON_VOICE_ID = "LMDIYE0Oa377Qh6Z"
 SAMPLE_RATE = 24000
 PCM_FORMAT = (1, 2, SAMPLE_RATE, "NONE")
 MINIMUM_PEAK = 185  # Approximately -45 dBFS, well below normal model output.
@@ -33,13 +34,13 @@ def local_path(value, label, *, directory=False, executable=False):
     return path
 
 
-def read_assets(config_file, engine):
+def read_assets(config_file, engine, voice=None):
     config = json.loads(config_file.read_text())
     if not isinstance(config, dict) or not isinstance(config.get(engine), dict):
         raise ValueError(f"asset config requires a {engine} object")
     section = config[engine]
     keys = {
-        "phonon": ("binary", "model_dir", "voice_catalog", "voice_file"),
+        "phonon": ("binary", "model_dir", "voice_catalog"),
         "woof": ("python", "profile", "model_dir"),
         "pocket": ("binary", "model_config", "voice_file"),
         "kitten": ("python", "model", "voices", "vocab", "espeak", "fallback_source"),
@@ -56,6 +57,9 @@ def read_assets(config_file, engine):
         for name in ("config.json", "model.q8.gguf", "tokenizer.json"):
             local_path(str(assets["model_dir"] / name), f"Phonon {name}")
         local_path(str(assets["voice_catalog"] / "voices.jsonl"), "Phonon voices.jsonl")
+        selected = (str(assets["voice_catalog"] / "voices" / f"{EASTON_VOICE_ID}.safetensors")
+                    if voice == "Easton" else section.get("voice_file"))
+        assets["voice_file"] = local_path(selected, "phonon.voice_file")
     elif engine == "woof":
         local_path(str(assets["model_dir"] / "woof_int8.npz"), "Woof weights")
     elif engine == "pocket":
@@ -96,7 +100,7 @@ def runtime_asset_paths(config_file, voices):
     paths = set()
     for voice in voices:
         engine = PERSONAS[voice]
-        assets = read_assets(config_file, engine)
+        assets = read_assets(config_file, engine, voice)
         paths.update(path for path in assets.values() if path.is_file())
         if engine == "phonon":
             paths.update(assets["model_dir"] / name for name in ("config.json", "model.q8.gguf", "tokenizer.json"))
@@ -308,7 +312,7 @@ def read_pcm(path):
 
 def render(config_file, name, jobs, output_dir):
     engine = PERSONAS[name]
-    assets = read_assets(config_file, engine)
+    assets = read_assets(config_file, engine, name)
     output_dir.mkdir(parents=True, exist_ok=True)
     if any(output_dir.iterdir()):
         raise ValueError("output directory must be empty")
