@@ -1,6 +1,11 @@
 Speaker One: Hi, I’m Alba.
 Speaker Two: And I’m Juno.
-Speaker One: It’s December fifth, twenty twenty-four, and this is your Daily Briefing. Tonight: gusty New York weather, a market pause, and NASA’s Moon plan. Juno, how windy was the forecast?
-Speaker Two: The National Weather Service projected gusts around forty-five miles per hour in New York City. The S and P five hundred then closed down about two tenths of a percent, after Wednesday’s record.
-Speaker One: And what changed for the Moon mission?
-Speaker Two: NASA reported why Orion’s heat shield shed material on its uncrewed test flight, and moved its next crewed Moon flight target to April twenty twenty-six.
+Speaker One: It’s December fifth, twenty twenty-four. And this is your Daily Briefing. We’ll cover the wind in New York, the market close, and NASA’s Moon plans. Juno, what did the wind forecast say?
+Speaker Two: The Weather Service had forecast gusts near forty-five miles an hour in New York City.
+Speaker One: A blustery day. What happened on Wall Street?
+Speaker Two: The S and P five hundred slipped about two tenths of a percent at Thursday’s close, after Wednesday’s record.
+Speaker One: And NASA had a bigger update.
+Speaker Two: Yes. The agency explained why Orion’s heat shield shed material on its uncrewed test flight.
+Speaker One: What does that mean for the next crew?
+Speaker Two: NASA now targets April twenty twenty-six for their flight around the Moon.
+Speaker One: A safety finding and a new timeline. That’s today’s briefing.

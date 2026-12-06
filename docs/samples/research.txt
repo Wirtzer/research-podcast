@@ -1,7 +1,9 @@
 Speaker One: Hi, I’m Zoey.
 Speaker Two: And I’m Danny.
-Speaker One: Today: why can an AI read a long document but miss an answer hiding in the middle? Danny, what did researchers test?
-Speaker Two: In “Lost in the Middle,” they moved the answer passage among other documents while keeping the question the same.
-Speaker One: So the information was there. Did its position alone change the result?
-Speaker Two: Often, yes. In their question-answering tests, models usually did best when the answer appeared near the beginning or end, and worse when it sat in the middle.
-Speaker One: A useful reminder: a long context window doesn’t guarantee every page gets equal attention.
+Speaker One: We’re looking at why an AI can miss an answer in the middle of a long document. Danny, how did researchers test that?
+Speaker Two: The researchers placed the answer passage at different points among other documents, then asked the same question.
+Speaker One: So just moving that passage changed the result?
+Speaker Two: Exactly. Models often found it at the beginning or end, but struggled when it sat in the middle.
+Speaker One: That sounds like skimming a stack of pages and forgetting the center.
+Speaker Two: Right. And a bigger context window alone didn’t make the models use every part evenly.
+Speaker One: That’s the takeaway: check what an assistant actually finds, not just how much it can read.
