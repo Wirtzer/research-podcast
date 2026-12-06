@@ -11,7 +11,11 @@ import re
 import sys
 import tempfile
 
-DEFAULT_PRONUNCIATIONS = {"arxiv": "archive"}
+DEFAULT_PRONUNCIATIONS = {
+    "ai": "A I",
+    "arxiv": "archive",
+    "cryptography": "kriptography",
+}
 MAX_DICTIONARY_BYTES = 64_000
 
 

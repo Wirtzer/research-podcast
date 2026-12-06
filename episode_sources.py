@@ -19,6 +19,7 @@ PDF_LIMIT = 20_000_000
 PDF_PAGE_LIMIT = 200
 RECEIPT_LIMIT = 32_000
 RUN_SCAN_LIMIT = 128
+DAILY_BRIEFING_FORMAT = "daily-briefing-v1"
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
 OBSERVATION_TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})"
@@ -213,7 +214,7 @@ def _editorial_text(raw, day, topics):
     return title, "\n".join(kept).strip()
 
 
-def _context_entry(row, name, day, now):
+def _context_entry(row, name, day, now, *, legacy):
     if row is None:
         return {"status": "unavailable"}
     if not isinstance(row, dict):
@@ -235,22 +236,31 @@ def _context_entry(row, name, day, now):
     if name == "weather":
         if observed.astimezone(PACIFIC).date() != day:
             raise ValueError("weather observation belongs to another edition date")
-        return result
+        if legacy:
+            return result
+        kind = row.get("kind")
+        if kind is None or kind == "observation":
+            return {"status": "unavailable"}
+        if kind != "forecast":
+            raise ValueError("weather kind must be forecast or observation")
+        return {**result, "kind": kind}
     session = row.get("session")
     eastern = observed.astimezone(EASTERN)
     age = (day - eastern.date()).days
     if session == "premarket":
         valid = age == 0 and time(4) <= eastern.time() < time(9, 30)
+    elif session == "intraday" and not legacy:
+        valid = age == 0 and time(9, 30) <= eastern.time() < time(16)
     elif session == "reported_close":
         valid = 0 <= age <= 4 and eastern.time() >= time(13)
     else:
-        raise ValueError("markets require a reported_close or premarket session")
+        raise ValueError("markets require a reported_close, premarket, or intraday session")
     if not valid or eastern.weekday() >= 5:
         raise ValueError("markets observation does not match the stated session and edition date")
     return {**result, "session": session, "session_date": eastern.date().isoformat()}
 
 
-def _context(config, day):
+def _context(config, day, *, legacy):
     if config.get("newsletter_context") is None:
         return {name: {"status": "unavailable"} for name in ("weather", "markets")}, {}
     path = _configured_path(config, "newsletter_context")
@@ -259,10 +269,12 @@ def _context(config, day):
     now = datetime.now(timezone.utc)
     if data.get("date") != day.isoformat() or day > now.astimezone(PACIFIC).date():
         raise ValueError("newsletter context does not match the edition date")
-    return {name: _context_entry(data.get(name), name, day, now) for name in ("weather", "markets")}, {"context_sha256": _sha(raw)}
+    context = {name: _context_entry(data.get(name), name, day, now, legacy=legacy)
+               for name in ("weather", "markets")}
+    return context, {"context_sha256": _sha(raw)}
 
 
-def _newsletter(config, day):
+def _newsletter(config, day, *, legacy):
     root = _configured_path(config, "newsletter_dir")
     edition_date = day.isoformat()
     synopsis = f"{edition_date}-morning-synopsis.md"
@@ -275,8 +287,9 @@ def _newsletter(config, day):
         receipt, receipt_hash = _receipt(edition, edition_date, {root.absolute(), root.resolve()}, fingerprints)
     topics = _topics(topic_raw, edition_date)
     title, text = _editorial_text(synopsis_raw, day, topics)
-    context, context_proof = _context(config, day)
-    return {"title": title, "text": text, "topics": topics, "context": context,
+    context, context_proof = _context(config, day, legacy=legacy)
+    opening = {} if legacy else {"opening_format": DAILY_BRIEFING_FORMAT}
+    return {**opening, "title": title, "text": text, "topics": topics, "context": context,
             "provenance": {"run_id": receipt["run_id"], "receipt_status": receipt["status"],
                            "receipt_sha256": receipt_hash, "synopsis_sha256": synopsis_hash,
                            "topic_map_sha256": topic_hash, **context_proof}}
@@ -326,7 +339,7 @@ def _document(config):
             "provenance": {"input_sha256": _sha(raw), "extraction": extraction}}
 
 
-def load_source(config: dict, day: str, profile: str) -> dict:
+def load_source(config: dict, day: str, profile: str, *, legacy_newsletter: bool = False) -> dict:
     """Return a verified source packet without dispatching writers or publishing."""
     if not isinstance(day, str):
         raise ValueError("source date must be YYYY-MM-DD")
@@ -335,7 +348,7 @@ def load_source(config: dict, day: str, profile: str) -> dict:
         raise ValueError("source date must be YYYY-MM-DD")
     try:
         if profile == "newsletter":
-            source = _newsletter(config, parsed)
+            source = _newsletter(config, parsed, legacy=legacy_newsletter)
         elif profile == "document":
             source = _document(config)
         else:

@@ -67,3 +67,8 @@ class OpeningTests(unittest.TestCase):
         transform = speech_transform({"hist": "history", "history": "past", "a.b": "ay bee"})
         self.assertEqual(transform("Hist and history. a.b or axb."),
                          "history and past. ay bee or axb.")
+
+    def test_ai_initials_and_cryptography_are_speech_only_whole_words(self):
+        transform = speech_transform(load_pronunciations())
+        text = "AI, AI's cryptography research, and OpenAI's cryptographic study."
+        self.assertEqual(transform(text), "A I, A I's kriptography research, and OpenAI's cryptographic study.")

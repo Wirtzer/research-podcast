@@ -197,13 +197,22 @@ class EpisodeProfileTests(unittest.TestCase):
                   "topics": topics, "context": {"weather": {"status": "unavailable"},
                                                 "markets": {"status": "unavailable"}},
                   "provenance": {"run_id": "private producer receipt"}}
+        self.mix.side_effect = RuntimeError("local failure")
         with patch.object(episode_sources, "load_source", return_value=packet) as load_source:
-            receipt = self.run_episode(config)
+            with self.assertRaisesRegex(RuntimeError, "local failure"):
+                self.run_episode(config)
         load_source.assert_called_once_with(config, DAY, "newsletter")
         day = Path(config["output_dir"], "newsletter", DAY)
+        self.mix.side_effect = self.render
+        with patch.object(episode_sources, "load_source", side_effect=AssertionError("reload of pinned source")):
+            receipt = self.run_episode(config)
         self.assertEqual(podcast.verify(day / "ready", DAY), receipt)
         self.assertEqual((day / "source.json").read_bytes(), podcast.json_bytes(packet))
         writer, audit = (call.args[1] for call in self.call.call_args_list)
+        self.assertEqual(podcast.sha(writer.encode()),
+                         "d76ae98f7ac31f300079e4b4fd13b03e2bb02d10b5f17d89ab3cdd29232a39ae")
+        self.assertEqual(podcast.sha(audit.removesuffix(short_script()).encode()),
+                         "8310aa1f3c4e21363263571f34aa0bef19f35ee58d335b274ff448e6f1766743")
         self.assertIn("then cover weather, then markets", writer)
         self.assertIn("weather, markets, and every topic in checklist order", audit)
         for prompt in writer, audit:
@@ -211,6 +220,76 @@ class EpisodeProfileTests(unittest.TestCase):
             self.assertIn('"weather": {"status": "unavailable"}', prompt)
             self.assertIn('"markets": {"status": "unavailable"}', prompt)
             self.assertNotIn("private producer receipt", prompt)
+        podcast.edit_script(day, DAY)
+        revision = podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
+        self.assertEqual(revision["source_sha256"], receipt["source_sha256"])
+
+    def test_new_newsletter_opening_is_required_for_produce_and_rerecord(self):
+        prefix = "It's Friday, January second. And this is your Daily Briefing."
+        preview = "We'll look at why a commute can change how a neighborhood grows."
+        legacy_preview = "Today we'll cover the process and its supporting examples."
+        baseline = short_script()
+        script = baseline.replace(legacy_preview, f"{prefix} {preview}").replace("It's Friday", "It’s Friday")
+        core = {**self.config, "profile": "newsletter"}
+        packet = {"date": DAY, "profile": "newsletter", "title": "Morning newsletter", "text": "Fixture synopsis.",
+                  "topics": [], "opening_format": "daily-briefing-v1",
+                  "context": {
+                      "weather": {"status": "available", "kind": "forecast",
+                                  "summary": "Rain with a high near 48.", "source": "Forecast fixture",
+                                  "as_of": "2026-01-02T05:30:00-08:00"},
+                      "markets": {"status": "available", "session": "intraday", "session_date": DAY,
+                                  "summary": "Stocks were down while a chipmaker rose four percent.",
+                                  "source": "Markets fixture", "as_of": "2026-01-02T11:02:00-05:00"},
+                  },
+                  "provenance": {"run_id": "private producer receipt"}}
+        for output, draft, message in (
+            ("legacy-preview", baseline, "edition date"),
+            ("wrong-date", script.replace("January second", "January third"), "edition date"),
+            ("missing-preview", "\n".join([
+                *script.splitlines()[:2], f"Samantha: {prefix}", *script.splitlines()[3:]
+            ]), "short thematic preview"),
+        ):
+            with self.subTest(output=output):
+                self.call.reset_mock(side_effect=True)
+                self.call.return_value = (draft, "writer")
+                config = {**core, "output_dir": str(self.root / output)}
+                with (patch.object(episode_sources, "load_source", return_value=packet),
+                      self.assertRaisesRegex(podcast.Held, message)):
+                    self.run_episode(config)
+                self.assertEqual(self.call.call_count, 1)
+                self.mix.assert_not_called()
+
+        for cast in (None, {"speaker_one": "Zoey", "speaker_two": "Juno"}):
+            with self.subTest(cast=cast):
+                config = {**core, "output_dir": str(self.root / ("cast" if cast else "fixed"))}
+                draft = script
+                if cast:
+                    config.update(casting=cast, voice_renderer=["voice-fixture"])
+                    draft = (script.replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
+                             .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+                self.call.reset_mock()
+                self.call.side_effect = [(draft, "writer"), ("PASS", "audit")]
+                with patch.object(episode_sources, "load_source", return_value=packet):
+                    receipt = self.run_episode(config)
+                day = podcast.episode_directory(config, DAY)
+                self.assertEqual(podcast.verify(day / "ready", DAY), receipt)
+                writer, audit = (call.args[1] for call in self.call.call_args_list)
+                for prompt in writer, audit:
+                    self.assertIn(prefix, prompt)
+                    self.assertIn("thematic preview", prompt)
+                    self.assertIn("day-ahead", prompt)
+                    self.assertIn("standout move", prompt)
+                    self.assertIn('"session": "intraday"', prompt)
+                    self.assertIn('"as_of": "2026-01-02T05:30:00-08:00"', prompt)
+                    self.assertNotIn("private producer receipt", prompt)
+                path, _ = podcast.edit_script(day, DAY)
+                path.write_text(draft.replace("Daily Briefing", "Weekly Briefing"), encoding="utf-8")
+                with self.assertRaisesRegex(podcast.Held, "Daily Briefing"):
+                    podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
+                path.write_text(draft.replace(preview, "Longer commutes can change where a neighborhood grows."),
+                                encoding="utf-8")
+                rerecorded = podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
+                self.assertEqual(rerecorded["source_sha256"], receipt["source_sha256"])
 
     def test_cli_check_edit_rerecord_and_export_use_the_document_archive(self):
         config_path = self.root / "config.json"

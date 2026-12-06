@@ -58,24 +58,29 @@ The default profile is `research`. Newsletter and document profiles use the same
 }
 ```
 
-The newsletter profile accepts the finalized morning synopsis and topic map for the requested date. It verifies their hashes against a completed producer run. The episode begins with the date, weather, and market moves, then covers the topics in the roundup. Supply weather and markets from a data source in a dated JSON snapshot. The archive's dashboard lacks observation timestamps. If you omit an item, the episode identifies it as unavailable.
+The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The discussion then follows the roundup's topic order.
+
+Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for an edition-day local forecast. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
 
 ```json
 {
   "date": "2026-01-02",
   "weather": {
-    "summary": "A clear morning, with a high near 60 degrees Fahrenheit.",
+    "kind": "forecast",
+    "summary": "Clear in the morning, with a high near 60 degrees Fahrenheit.",
     "as_of": "2026-01-02T07:30:00-08:00",
     "source": "Your local forecast"
   },
   "markets": {
-    "summary": "The broad-market index added 0.4 percent at the December 31 close.",
-    "as_of": "2025-12-31T13:00:00-08:00",
+    "summary": "The broad-market index rose 0.4 percent in morning trading.",
+    "as_of": "2026-01-02T11:02:00-05:00",
     "source": "Your market data feed",
-    "session": "reported_close"
+    "session": "intraday"
   }
 }
 ```
+
+Use `markets.session: "intraday"` for verified US cash-market figures from 9:30 a.m. to before 4 p.m. Eastern on the edition date. Use `"premarket"` from 4 a.m. to before 9:30 a.m. Eastern, or `"reported_close"` with the actual timestamp of a verified closing session. Check the data provider's trading date and early closes when preparing the snapshot. A particularly large or consequential move can go in the market summary with evidence for its significance. The writer uses the session to qualify market direction and dates any close it cites. The snapshot retains both provider timestamps. Editions started under the original newsletter format continue to use their saved opening and evidence.
 
 ```json
 {
@@ -93,11 +98,11 @@ Set `allow_source_in_writer` only when you intend to send the source to the conf
 
 ## Host introductions and pronunciation
 
-Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
+Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” For research and document episodes, use “Today” or “In this episode” to preview the specific topics in the third turn. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
 
 Start the preview with a plain-language problem. Explain what a key system, component, benchmark, dataset, or unfamiliar acronym does or measures before or as you first name it. The daily writer receives this instruction, and its separate audit checks the explanations before recording. Apply the same check by ear when reviewing edited dialogue.
 
-Spell `arXiv` in the transcript. Both voices render it as “archive” without adding a pronunciation announcement. To remember a confirmed correction, choose a local JSON file and set its path in the `pronunciations` field in `config.json`.
+Spell `arXiv` in the transcript. Both voices render it as “archive” without adding a pronunciation announcement. The renderer reads `AI` as two letters and uses a reviewed speech spelling for `cryptography`. To remember a confirmed correction, choose a local JSON file and set its path in the `pronunciations` field in `config.json`.
 
 ```sh
 python3 pronunciation.py set /path/to/pronunciations.json "Tiago" "tee AH go"

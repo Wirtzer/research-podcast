@@ -167,7 +167,8 @@ class NewsletterSourceTests(unittest.TestCase):
     def test_context_keeps_timestamp_source_and_market_session(self):
         self.write_receipt(latest=True)
         self.config["newsletter_context"] = str(self.context)
-        weather = {"summary": "Seattle has rain.", "as_of": "2025-12-04T07:00:00-08:00",
+        weather = {"kind": "forecast", "summary": "Expect rain in Seattle with a high near 48.",
+                   "as_of": "2025-12-04T07:00:00-08:00",
                    "source": "National Weather Service"}
         markets = {"summary": "The S&P 500 closed higher.", "as_of": "2025-12-03T21:00:00Z",
                    "source": "https://example.com/quote", "session": "reported_close"}
@@ -182,6 +183,46 @@ class NewsletterSourceTests(unittest.TestCase):
         packet = self.load()
         self.assertEqual(packet["context"]["markets"]["session"], "premarket")
         self.assertEqual(packet["context"]["weather"], {"status": "unavailable"})
+
+    def test_weather_observations_are_unavailable_as_forecasts(self):
+        self.write_receipt()
+        self.config["newsletter_context"] = str(self.context)
+        observation = {"summary": "It is raining at the airport.", "source": "Weather station",
+                       "as_of": "2025-12-04T07:00:00-08:00"}
+        for weather in (observation, {**observation, "kind": "observation"}):
+            with self.subTest(weather=weather):
+                write_json(self.context, {"date": DAY, "weather": weather})
+                packet = self.load()
+                self.assertEqual(packet["context"]["weather"], {"status": "unavailable"})
+                self.assertNotIn("airport", json.dumps(packet))
+                self.assertEqual(packet["provenance"]["context_sha256"],
+                                 sha256(self.context.read_bytes()).hexdigest())
+
+    def test_market_sessions_use_edition_day_and_eastern_time(self):
+        self.write_receipt()
+        self.config["newsletter_context"] = str(self.context)
+        fields = {"summary": "Broad stocks were lower after a large chipmaker fell.",
+                  "source": "Fixture market feed"}
+        for session, as_of, valid in (
+            ("premarket", "2025-12-04T03:59:59-05:00", False),
+            ("premarket", "2025-12-04T09:29:59-05:00", True),
+            ("premarket", "2025-12-04T09:30:00-05:00", False),
+            ("intraday", "2025-12-04T14:29:59Z", False),
+            ("intraday", "2025-12-04T14:30:00Z", True),
+            ("intraday", "2025-12-04T08:02:00-08:00", True),
+            ("intraday", "2025-12-04T15:59:59-05:00", True),
+            ("intraday", "2025-12-04T16:00:00-05:00", False),
+            ("intraday", "2025-12-03T11:02:00-05:00", False),
+        ):
+            with self.subTest(session=session, as_of=as_of):
+                markets = {**fields, "session": session, "as_of": as_of}
+                write_json(self.context, {"date": DAY, "markets": markets})
+                if valid:
+                    self.assertEqual(self.load()["context"]["markets"],
+                                     {"status": "available", "session_date": DAY, **markets})
+                else:
+                    with self.assertRaises(ValueError):
+                        self.load()
 
     def test_rejects_context_for_the_wrong_date_or_market_session(self):
         self.write_receipt()
