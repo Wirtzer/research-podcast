@@ -4,21 +4,21 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## Listen to two samples
 
-Use the volume control to unmute each player.
+Open the [listening page](https://wirtzer.github.io/research-podcast/) for sound-on audio players.
 
 ### Research paper · Zoey and Danny
 
-A 36-second exchange on why a long-context model can miss an answer in the middle of its input.
+A short exchange on why a long-context model can miss an answer in the middle of its input.
 
-https://github.com/user-attachments/assets/76a520cd-08ec-4ebb-a95e-c2c7f030a194
+[Listen to the research sample](https://wirtzer.github.io/research-podcast/#research)
 
 [Download MP3](docs/samples/research.mp3?raw=1) · [Transcript](docs/samples/research.txt) · [Research paper](https://arxiv.org/abs/2307.03172)
 
 ### Daily Briefing · Alba and Juno
 
-A 35-second archived December 5, 2024 briefing on New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai).
+An archived December 5, 2024 briefing on New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai).
 
-https://github.com/user-attachments/assets/9d035e0b-a818-4de9-9cd3-e84ebf88ec56
+[Listen to the Daily Briefing sample](https://wirtzer.github.io/research-podcast/#briefing)
 
 [Download MP3](docs/samples/newsletter.mp3?raw=1) · [Transcript](docs/samples/newsletter.txt) · [NWS forecast](https://www.weather.gov/media/okx/12042024_am.pdf) · [AP market report](https://finance.yahoo.com/news/major-us-stock-indexes-fared-212234987.html) · [NASA update](https://www.nasa.gov/news-release/nasa-shares-orion-heat-shield-findings-updates-artemis-moon-missions/)
 
