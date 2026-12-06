@@ -6,7 +6,7 @@ Turn the day's top research paper into a two-host podcast. A configured loopback
 
 1. Supply a finalized paper packet as `paper-packets/YYYY-MM-DD.json` with string fields `date`, `id`, `title`, `url` and `text`. The URL must be the canonical public arXiv abstract URL and the text must be the extracted paper. For an existing compatible Genie/OpenClaw digest, replace `paper_dir` with a `source_command` array of the form `["python3", "/path/to/digest_source.py", "/path/to/openclaw"]`. The runner appends the date. Install `pypdf` in the adapter's Python. The adapter reads the producer's verified release and checks the rank-one PDF against its hash.
 2. Copy `config.example.json` to `config.json` and fill in the paths and local writer model. Configure the loopback endpoint separately. If it needs authentication, supply `PODCAST_WRITER_TOKEN` through your local credential setup.
-3. Install NumPy in the renderer's Python. Provide local Underdog Woof weights and a compatible Juno profile, plus a local Kokoro batch renderer for `af_bella`. Set `PODCAST_WOOF_DIR`, `PODCAST_JUNO_PROFILE` and `PODCAST_KOKORO_RENDER` to their absolute paths. The Juno profile provides `verify_model_contract(model_dir)` and `render(tts, text, rng, sample_rate, pause_s, seed)`. The Kokoro runner accepts `--in JOBS.json --out-dir DIR` and emits one mono 24 kHz PCM WAV per job ID. No model weights or third-party voice runtimes are bundled. Install Node and FFmpeg with FFprobe, or set `PODCAST_NODE`, `PODCAST_FFMPEG` and `PODCAST_FFPROBE`.
+3. Install NumPy in the renderer's Python and install FFmpeg with FFprobe. Configure `voice_renderer` and the local assets below. The fixed two-engine setup remains available for older configurations.
 
 ```sh
 python3 podcast.py run config.json
@@ -15,9 +15,39 @@ python3 podcast.py check config.json
 
 The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The runner holds an unresolved writing or audit attempt for inspection. An audio retry reuses the completed script and audit. Keep the intent and receipt files when investigating failures.
 
+## Cast the two hosts
+
+Choose any two of **Zoey** (Phonon), **Juno** (Woof), **Alba** (Pocket TTS), and **Danny** (Kitten TTS). The names stay with the voices. Speaker One opens and guides the conversation. Speaker Two explains the research. Both introduce themselves, then Speaker One previews the episode. For manual casting, put both assignments in your local config.
+
+```json
+{"casting": {"speaker_one": "Zoey", "speaker_two": "Danny"}}
+```
+
+With `"casting": "random"`, the daily workflow draws two distinct voices without replacement and saves the resulting ordered pair with the episode date before writing. Retries and re-records use the saved pair. A different manual cast applies to a new episode; the runner holds a conflicting request for an episode that has already started. New scripts use the labels `Speaker One:` and `Speaker Two:` and speak the assigned display names.
+
+Point `voice_renderer` to an installed local adapter. The included `local_voices.py` receives the voice name, a JSON array of ordered `{"id": "0001", "text": "..."}` jobs, and a private output directory. It produces a mono PCM16 24 kHz WAV per ID.
+
+```json
+{
+  "voice_renderer": ["/path/to/python", "/path/to/local_voices.py", "/path/to/voice-assets.json"]
+}
+```
+
+Use absolute local paths in `voice-assets.json`. Install these separately from the repository.
+
+| Entry | Required fields |
+| --- | --- |
+| `ffmpeg` | Executable path |
+| `phonon` | `binary`, pinned English `model_dir`, `voice_catalog` directory, and Zoey `voice_file` |
+| `woof` | Model environment `python`, compatible Juno speech `profile`, and `model_dir` |
+| `pocket` | CPU `binary`, local 18M English `model_config` with filesystem weights and tokenizer, and Alba `voice_file` |
+| `kitten` | `python` with NumPy and ONNX Runtime, Mini `model`, English `voices`, `vocab`, `espeak` executable, and Kitten's eSpeak `fallback_source` |
+
+The Pocket configuration uses JSON syntax in a `.yaml` file. The Kitten adapter uses the pinned eSpeak fallback. The adapter sends the text to the installed local engines. Juno's default spoken spelling of `doorknob` is `door knob`.
+
 ## Host introductions and pronunciation
 
-Keep the `Genie:` and `Samantha:` script labels as local voice assignments. Set `host_names` in `config.json` to choose spoken display names, for example `{"Genie": "Morgan", "Samantha": "Sam"}`. Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
+Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
 
 Start the preview with a plain-language problem. Explain what a key system, component, benchmark, dataset, or unfamiliar acronym does or measures before or as you first name it. The daily writer receives this instruction, and its separate audit checks the explanations before recording. Apply the same check by ear when reviewing edited dialogue.
 
@@ -34,12 +64,14 @@ Use the spelling appropriate to the particular person. The two voices apply the 
 
 Start every new turn with its speaker label. With `--named-hosts`, use `Genie:` and `Samantha:`. Genie uses Woof Juno and Samantha uses Kokoro `af_bella`. The generic mode casts by the total number of words. Run with the model paths configured as above.
 
+For fixed legacy configurations without `casting`, `host_names` changes the spoken names attached to the two original labels. Set `PODCAST_WOOF_DIR`, `PODCAST_JUNO_PROFILE` and `PODCAST_KOKORO_RENDER` to the local paths. Install Node for Kokoro, or set `PODCAST_NODE`. Set `PODCAST_FFMPEG` and `PODCAST_FFPROBE` when those executables are outside the PATH.
+
 ```sh
 python3 render.py dialogue.txt episode.mp3 --named-hosts
 python3 render.py dialogue.txt preview.mp3 --named-hosts --preview-turns 4
 ```
 
-Audio settings and random seeds are fixed. Reproducibility depends on keeping the models and runtimes fixed as well. The script-writing and auditing stages call a language model and their first outputs can vary. Edition receipts retain the script and audio hashes.
+The selected cast and finished script are saved with the episode. Identical audio on a fresh render depends on the voice engine, its sampling behavior, and the installed model and runtime. Edition receipts retain the script and MP3 hashes so saved editions can be verified.
 
 ## Edit and re-record an episode
 

@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
-"""Render a two-person text script with local Woof Juno and Kokoro af_bella voices.
+"""Render a two-person text script with local voices.
 
 Write each new turn as "Speaker: dialogue". Unlabeled lines continue the current
 turn. The speaker with more words gets Genie, with the first speaker winning a
 tie. Use --named-hosts for scripts explicitly labeled Genie and Samantha.
+Use --cast with a local voice renderer for Speaker One and Speaker Two scripts.
 Supply a new MP3 path. Use --preview-turns to render only the opening.
 """
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -22,6 +25,7 @@ import wave
 
 # The workflow uses Python's isolated mode for the renderer.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from casting import SPEAKER_LABELS, VOICE_POOL, voice_renderer_command
 from pronunciation import load_pronunciations, speech_transform
 
 FFMPEG = os.environ.get("PODCAST_FFMPEG", "ffmpeg")
@@ -29,12 +33,69 @@ NODE = os.environ.get("PODCAST_NODE", "node")
 SAMPLE_RATE = 24000
 SPEAKER_LINE = re.compile(r"^([\w][\w .’'-]{0,39}):\s*(.*)$")
 KOKORO_CHARS = 360
+VOICE_TIMEOUT = 540
+JUNO_CREDIT = "Voice by Underdog Woof (underdog.ai)"
 
 
 @dataclass(frozen=True)
 class Turn:
     speaker: str
     text: str
+
+
+class CastCancellation:
+    def __init__(self):
+        self.received = None
+        self.waiting = False
+
+    def check(self):
+        if self.received is not None:
+            raise ValueError(f"render cancelled by {self.received.name}")
+
+    def receive(self, signum, _frame):
+        if self.received is None:
+            self.received = signal.Signals(signum)
+            if self.waiting:
+                self.check()
+
+    @contextmanager
+    def listen(self):
+        previous = {sig: signal.signal(sig, self.receive) for sig in (signal.SIGTERM, signal.SIGINT)}
+        try:
+            yield
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+    def run(self, command, *, timeout=None, capture=False, cancel_grace=0):
+        output = subprocess.PIPE if capture else None
+        self.check()
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                              start_new_session=True, text=True) as child:
+            try:
+                # Raise asynchronously only after the process is available for cleanup.
+                self.waiting = True
+                self.check()
+                stdout, stderr = child.communicate(timeout=timeout)
+            except (ValueError, subprocess.TimeoutExpired):
+                self.waiting = False
+                if cancel_grace:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=cancel_grace)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        raise
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                raise
+            finally:
+                self.waiting = False
+        self.check()
+        result = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+        result.check_returncode()
+        return result
 
 
 def parse_script(source: str) -> tuple[list[Turn], dict[str, int]]:
@@ -81,9 +142,12 @@ def kokoro_chunks(text: str) -> list[str]:
     return chunks + [text]
 
 
-def ffmpeg(*args: str | Path, capture: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run([FFMPEG, "-hide_banner", "-nostdin", *args], check=True, text=True,
-                          capture_output=capture)
+def ffmpeg(*args: str | Path, capture: bool = False,
+           cancellation: CastCancellation | None = None) -> subprocess.CompletedProcess:
+    command = [FFMPEG, "-hide_banner", "-nostdin", *args]
+    if cancellation is not None:
+        return cancellation.run(command, capture=capture)
+    return subprocess.run(command, check=True, text=True, capture_output=capture)
 
 
 def render_kokoro(jobs: list[dict[str, str | float]], scratch: Path) -> None:
@@ -95,10 +159,10 @@ def render_kokoro(jobs: list[dict[str, str | float]], scratch: Path) -> None:
                    check=True, stdout=subprocess.DEVNULL)
 
 
-def shorten_gaps(signal, path: Path, np):
+def shorten_gaps(signal, path: Path, np, cancellation: CastCancellation | None = None):
     """Shorten quiet intervals with the same threshold and fades as the preview."""
     report = ffmpeg("-i", path, "-af", "silencedetect=n=-45dB:d=0.60",
-                    "-f", "null", "-", capture=True)
+                    "-f", "null", "-", capture=True, cancellation=cancellation)
     cuts = []
     for match in re.finditer(r"silence_start: (\S+).*?silence_end: (\S+)", report.stderr, re.S):
         start, end = map(float, match.groups())
@@ -116,10 +180,8 @@ def build_audio(turns: list[Turn], genie: str, scratch: Path, title: str) -> Pat
     woof = Path(os.environ["PODCAST_WOOF_DIR"])
     profile = Path(os.environ["PODCAST_JUNO_PROFILE"])
     sys.path[:0] = [str(profile.parent), str(woof), str(Path(__file__).resolve().parent)]
-    import numpy as np
     from underdog_woof import Woof, runtime
     from runpy import run_path
-    from audio import peak_and_clipping, speech_bounds, to_pcm16, trim_gain
 
     juno_profile = run_path(str(profile))
 
@@ -153,22 +215,74 @@ def build_audio(turns: list[Turn], genie: str, scratch: Path, title: str) -> Pat
                 print(f"Rendered Genie through turn {index}/{len(turns)}", flush=True)
         kokoro.result()
 
+    paths = [[scratch / f"{key}.wav" for key in ids] for ids in clips]
+    return assemble_audio(turns, paths, scratch, title, f"{JUNO_CREDIT}. Second voice by Kokoro af_bella.")
+
+
+def build_cast_audio(turns: list[Turn], cast: dict[str, str], command: list[str],
+                     pronunciations: dict[str, str], scratch: Path, title: str,
+                     cancellation: CastCancellation) -> Path:
+    if len(turns) > 9999:
+        raise ValueError("--cast supports at most 9999 turns")
+    clips = [[] for _ in turns]
+    for position, (speaker, voice) in enumerate(cast.items(), 1):
+        rules = {"doorknob": "door knob", **pronunciations} if voice == "Juno" else pronunciations
+        speak = speech_transform(rules)
+        output_dir = scratch / f"voice-{position}"
+        jobs = []
+        for index, turn in enumerate(turns, 1):
+            if turn.speaker == speaker:
+                key = f"{index:04}"
+                jobs.append({"id": key, "text": speak(turn.text)})
+                clips[index - 1].append(output_dir / f"{key}.wav")
+        if not jobs:
+            continue
+
+        output_dir.mkdir()
+        job_file = scratch / f"voice-{position}.json"
+        job_file.write_text(json.dumps(jobs, ensure_ascii=False), encoding="utf-8")
+        try:
+            cancellation.run([*command, voice, job_file, output_dir], timeout=VOICE_TIMEOUT)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f"{voice} voice renderer timed out after {VOICE_TIMEOUT} seconds") from error
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"{voice} voice renderer failed with exit status {error.returncode}") from error
+        expected = {f"{job['id']}.wav" for job in jobs}
+        entries = list(output_dir.iterdir())
+        produced = {path.name for path in entries if not path.is_symlink() and path.is_file()}
+        missing = expected - produced
+        unexpected = {path.name for path in entries} - expected
+        if missing or unexpected:
+            raise ValueError(f"{voice} voice renderer returned invalid WAV files "
+                             f"(missing: {sorted(missing)}, unexpected: {sorted(unexpected)})")
+
+    comment = JUNO_CREDIT if "Juno" in cast.values() else None
+    return assemble_audio(turns, clips, scratch, title, comment, cancellation)
+
+
+def assemble_audio(turns: list[Turn], clips: list[list[Path]], scratch: Path, title: str,
+                   comment: str | None, cancellation: CastCancellation | None = None) -> Path:
+    import numpy as np
+    from audio import peak_and_clipping, speech_bounds, to_pcm16, trim_gain
+
     mixed = scratch / "mixed.wav"
     silence = lambda seconds: bytes(round(SAMPLE_RATE * seconds) * 2)
     with wave.open(str(mixed), "wb") as target:
         target.setparams((1, 2, SAMPLE_RATE, 0, "NONE", "not compressed"))
-        for index, (turn, ids) in enumerate(zip(turns, clips), 1):
+        for index, (turn, paths) in enumerate(zip(turns, clips), 1):
             start_time = target.tell() / SAMPLE_RATE
-            for part, key in enumerate(ids):
-                path = scratch / f"{key}.wav"
+            for part, path in enumerate(paths):
                 with wave.open(str(path), "rb") as source:
                     if (source.getnchannels(), source.getsampwidth(), source.getframerate()) != (1, 2, SAMPLE_RATE):
                         raise ValueError(f"unexpected WAV format for turn {index}")
-                    signal = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2").astype(np.float32) / 32768
+                    frames = source.readframes(source.getnframes())
+                    if len(frames) != source.getnframes() * 2:
+                        raise ValueError(f"truncated WAV data for turn {index}")
+                    signal = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768
                 start, end = speech_bounds(signal)
                 if end - start < SAMPLE_RATE / 20:
                     raise ValueError(f"no usable speech in turn {index}, part {part + 1}")
-                audio, _ = trim_gain(shorten_gaps(signal, path, np))
+                audio, _ = trim_gain(shorten_gaps(signal, path, np, cancellation))
                 if not np.isfinite(audio).all() or peak_and_clipping(audio)[1]:
                     raise ValueError(f"invalid audio in turn {index}, part {part + 1}")
                 if part:
@@ -180,10 +294,10 @@ def build_audio(turns: list[Turn], genie: str, scratch: Path, title: str) -> Pat
                 target.writeframes(silence(0.26 if turn.speaker != turns[index].speaker else 0.10))
 
     result = scratch / "episode.mp3"
+    metadata = ["-metadata", f"comment={comment}"] if comment else []
     ffmpeg("-v", "error", "-i", mixed, "-c:a", "libmp3lame", "-b:a", "96k",
-           "-metadata", f"title={title}", "-metadata",
-           "comment=Voice by Underdog Woof (underdog.ai). Second voice by Kokoro af_bella.", result)
-    ffmpeg("-v", "error", "-xerror", "-i", result, "-f", "null", "-")
+           "-metadata", f"title={title}", *metadata, result, cancellation=cancellation)
+    ffmpeg("-v", "error", "-xerror", "-i", result, "-f", "null", "-", cancellation=cancellation)
     return result
 
 
@@ -194,11 +308,19 @@ def main() -> int:
     parser.add_argument("--title", default="Two-voice podcast", help="MP3 title metadata")
     parser.add_argument("--pronunciations", type=Path, help="local JSON dictionary of spoken spellings")
     parser.add_argument("--preview-turns", type=int, help="render only the first N turns")
-    parser.add_argument("--named-hosts", action="store_true",
-                        help="require Genie and Samantha labels and keep their assigned voices")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--named-hosts", action="store_true",
+                      help="require Genie and Samantha labels and keep their assigned voices")
+    mode.add_argument("--cast", nargs=2, choices=VOICE_POOL, metavar="VOICE",
+                      help="assign voices to Speaker One and Speaker Two in order")
+    parser.add_argument("--voice-renderer-json", help="local voice renderer command as a JSON array")
     args = parser.parse_args()
     if args.preview_turns is not None and args.preview_turns < 1:
         parser.error("--preview-turns must be positive")
+    if (args.cast is None) != (args.voice_renderer_json is None):
+        parser.error("--cast and --voice-renderer-json must be used together")
+    if args.cast and args.cast[0] == args.cast[1]:
+        parser.error("--cast requires two distinct voices")
     try:
         source = args.script.resolve()
         destination = args.output.absolute()
@@ -207,12 +329,20 @@ def main() -> int:
         if os.path.lexists(destination):
             raise FileExistsError(f"output already exists: {destination}")
         turns, counts = parse_script(source.read_text(encoding="utf-8-sig"))
-        if args.named_hosts and counts.keys() != {"Genie", "Samantha"}:
-            raise ValueError("--named-hosts requires Genie and Samantha speaker labels")
-        genie = "Genie" if args.named_hosts else max(counts, key=counts.__getitem__)
+        cast = dict(zip(SPEAKER_LABELS, args.cast)) if args.cast else None
+        if cast:
+            if counts.keys() != cast.keys():
+                raise ValueError("--cast requires Speaker One and Speaker Two speaker labels")
+            command = voice_renderer_command(json.loads(args.voice_renderer_json))
+            voices = cast
+        else:
+            if args.named_hosts and counts.keys() != {"Genie", "Samantha"}:
+                raise ValueError("--named-hosts requires Genie and Samantha speaker labels")
+            genie = "Genie" if args.named_hosts else max(counts, key=counts.__getitem__)
+            voices = {name: "Genie (Woof Juno)" if name == genie else "Samantha (Kokoro af_bella)"
+                      for name in counts}
         for name, count in counts.items():
-            voice = "Genie (Woof Juno)" if name == genie else "Samantha (Kokoro af_bella)"
-            print(f"{name}: {voice}, {count} words", flush=True)
+            print(f"{name}: {voices[name]}, {count} words", flush=True)
         if args.preview_turns is not None:
             turns = turns[:args.preview_turns]
         print(f"Rendering {len(turns)} turns locally", flush=True)
@@ -221,14 +351,22 @@ def main() -> int:
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
             os.environ[name] = "1"
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-        with TemporaryDirectory(prefix=".podcast-", dir=destination.parent) as directory:
-            speak = speech_transform(load_pronunciations(args.pronunciations))
-            spoken_turns = [Turn(turn.speaker, speak(turn.text)) for turn in turns]
-            result = build_audio(spoken_turns, genie, Path(directory), args.title)
+        cancellation = CastCancellation() if cast else None
+        signals = cancellation.listen() if cancellation else nullcontext()
+        with signals, TemporaryDirectory(prefix=".podcast-", dir=destination.parent) as directory:
+            pronunciations = load_pronunciations(args.pronunciations)
+            if cast:
+                result = build_cast_audio(turns, cast, command, pronunciations, Path(directory), args.title,
+                                          cancellation)
+                cancellation.check()
+            else:
+                speak = speech_transform(pronunciations)
+                spoken_turns = [Turn(turn.speaker, speak(turn.text)) for turn in turns]
+                result = build_audio(spoken_turns, genie, Path(directory), args.title)
             # The temporary file is on the destination filesystem. Publish without clobbering.
             os.link(result, destination)
         print(f"Saved {destination}")
-    except (ValueError, OSError, KeyError, ImportError, subprocess.CalledProcessError) as error:
+    except (ValueError, OSError, EOFError, KeyError, ImportError, wave.Error, subprocess.CalledProcessError) as error:
         print(f"Podcast render failed: {error}", file=sys.stderr)
         return 1
     return 0
