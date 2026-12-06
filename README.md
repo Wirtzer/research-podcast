@@ -4,6 +4,16 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## How it works
 
+![Animated workflow showing the three imports, script writing and audit, local recording, audio checks, editing, and export](docs/podcast-workflow.gif)
+
+1. **Import.** Give the runner a [final paper packet](#run) from a research agent, a [completed newsletter roundup](#newsletter-and-document-episodes) with dated context, or a document.
+2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the first draft against the source.
+3. **Record and check.** The voices run locally. The runner assembles the MP3 and checks its loudness, peaks, and silence before saving a verified episode.
+4. **Listen, edit, and share.** Edit a working copy and re-record if needed. Listen to the new audio and fact-check changed wording before exporting an edited episode.
+
+<details>
+<summary>View the static workflow</summary>
+
 ```mermaid
 flowchart TD
     accTitle: From source material to a two-host podcast
@@ -19,9 +29,9 @@ flowchart TD
     render["Record with local voices<br/>Apply pronunciation rules"]
     mix["Assemble the MP3"]
     levels("Check loudness, peaks and silence")
-    audioHold["Hold audio for review"]
+    audioHold["Stop on audio check failure"]
     ready["Verified local episode<br/>MP3, transcript and receipt"]
-    listen["Listen before sharing"]
+    listen["Listen and review edits"]
     edit["Edit a copy of the script"]
     share(["Export for private sharing"])
 
@@ -47,7 +57,9 @@ flowchart TD
     class ready,share output
 ```
 
-The research agent can hand off the final paper as a [paper packet](#run). See [newsletter and document inputs](#newsletter-and-document-episodes) for the other entry points. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
+</details>
+
+A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
 
 ## Run
 
