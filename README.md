@@ -4,8 +4,23 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## Listen to two samples
 
-- **Research paper · Zoey and Danny · 36 seconds.** The hosts discuss why a long-context model can miss an answer in the middle of its input. [MP3](docs/samples/research.mp3?raw=1) · [Transcript](docs/samples/research.txt) · [Research paper](https://arxiv.org/abs/2307.03172)
-- **Daily Briefing · Alba and Juno · 35 seconds.** An archived December 5, 2024 evening briefing covers New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai). [MP3](docs/samples/newsletter.mp3?raw=1) · [Transcript](docs/samples/newsletter.txt) · [NWS forecast](https://www.weather.gov/media/okx/12042024_am.pdf) · [AP market report](https://finance.yahoo.com/news/major-us-stock-indexes-fared-212234987.html) · [NASA update](https://www.nasa.gov/news-release/nasa-shares-orion-heat-shield-findings-updates-artemis-moon-missions/)
+Use the volume control to unmute each player.
+
+### Research paper · Zoey and Danny
+
+A 36-second exchange on why a long-context model can miss an answer in the middle of its input.
+
+https://github.com/user-attachments/assets/76a520cd-08ec-4ebb-a95e-c2c7f030a194
+
+[Download MP3](docs/samples/research.mp3?raw=1) · [Transcript](docs/samples/research.txt) · [Research paper](https://arxiv.org/abs/2307.03172)
+
+### Daily Briefing · Alba and Juno
+
+A 35-second archived December 5, 2024 briefing on New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai).
+
+https://github.com/user-attachments/assets/9d035e0b-a818-4de9-9cd3-e84ebf88ec56
+
+[Download MP3](docs/samples/newsletter.mp3?raw=1) · [Transcript](docs/samples/newsletter.txt) · [NWS forecast](https://www.weather.gov/media/okx/12042024_am.pdf) · [AP market report](https://finance.yahoo.com/news/major-us-stock-indexes-fared-212234987.html) · [NASA update](https://www.nasa.gov/news-release/nasa-shares-orion-heat-shield-findings-updates-artemis-moon-missions/)
 
 ## How it works
 
