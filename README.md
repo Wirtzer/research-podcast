@@ -2,6 +2,11 @@
 
 Turn the day's top research paper, your morning newsletter roundup, or a document into a two-host podcast. A configured loopback text writer drafts the script and makes a separate source-audit request. The two local voices synthesize the audio. The final MP3 is ready for listening and selective sharing.
 
+## Listen to two samples
+
+- **Research paper · Zoey and Danny · 36 seconds.** The hosts discuss why a long-context model can miss an answer in the middle of its input. [MP3](docs/samples/research.mp3?raw=1) · [Transcript](docs/samples/research.txt) · [Research paper](https://arxiv.org/abs/2307.03172)
+- **Daily Briefing · Alba and Juno · 35 seconds.** An archived December 5, 2024 evening briefing covers New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai). [MP3](docs/samples/newsletter.mp3?raw=1) · [Transcript](docs/samples/newsletter.txt) · [NWS forecast](https://www.weather.gov/media/okx/12042024_am.pdf) · [AP market report](https://finance.yahoo.com/news/major-us-stock-indexes-fared-212234987.html) · [NASA update](https://www.nasa.gov/news-release/nasa-shares-orion-heat-shield-findings-updates-artemis-moon-missions/)
+
 ## How it works
 
 ![Animated podcast workflow with three imports, a failed source audit looping through error identification and script writing before re-audit, audio recovery, and a listening review](docs/podcast-workflow.gif)
