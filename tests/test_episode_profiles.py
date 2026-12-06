@@ -290,7 +290,7 @@ class EpisodeProfileTests(unittest.TestCase):
                 path.write_text(draft.replace("Daily Briefing", "Weekly Briefing"), encoding="utf-8")
                 with self.assertRaisesRegex(podcast.Held, "Daily Briefing"):
                     podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
-                path.write_text(draft.replace(preview, "Longer commutes can change where a neighborhood grows."),
+                path.write_text(draft.replace(preview, "We'll look at how commutes are changing across the U.S."),
                                 encoding="utf-8")
                 rerecorded = podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
                 self.assertEqual(rerecorded["source_sha256"], receipt["source_sha256"])

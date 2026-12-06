@@ -411,8 +411,12 @@ def validate_opening(turns, names: dict[str, str], *, cast_enabled: bool = False
     if briefing_prefix:
         if not preview.replace("’", "'").startswith(briefing_prefix):
             raise Held("start the third turn with the edition date and 'And this is your Daily Briefing.'")
-        thematic_preview = re.sub(r"(?<!\w)(?:[A-Za-z]\.){2,}", lambda initials: initials[0].replace(".", ""),
-                                  preview[len(briefing_prefix):])
+        thematic_preview = preview[len(briefing_prefix):].rstrip()
+        thematic_preview = re.sub(
+            r"(?<!\w)(?:[A-Za-z]\.){2,}(?=\s)",
+            lambda initials: initials[0].replace(".", ""),
+            thematic_preview,
+        )
         sentence = re.match(r" +([^.!?]+)[.!?]", thematic_preview)
         if sentence is None or len(sentence[1].split()) < 4:
             raise Held("follow the Daily Briefing introduction with a short thematic preview")
