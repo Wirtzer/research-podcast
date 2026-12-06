@@ -17,12 +17,13 @@ FAIL = AudioLevels("speech-levels-v1", -38.0, -18.0, (), (), ("too quiet",))
 
 def good_script():
     explanation = "The researchers measured a small effect in a controlled setting and reported uncertainty. "
-    question = "Which conditions were measured and what did the evaluation actually establish? "
-    turns = []
+    question = "which conditions were measured and what did the evaluation actually establish? "
+    turns = ["Samantha: Hi, I'm Samantha.", "Genie: And I'm Genie."]
     for index in range(5):
-        genie = "I'm Genie. " if index == 0 else ""
-        samantha = "I'm Samantha. " if index == 0 else ""
-        turns.extend([f"Samantha: {samantha}{question * 13}", f"Genie: {genie}{explanation * 13}"])
+        prefix = "Today we will cover the setup, measurements, and limits. " if index == 0 else ""
+        if index == 1:
+            prefix = "Hey Genie, "
+        turns.extend([f"Samantha: {prefix}{question * 13}", f"Genie: {explanation * 13}"])
     return "\n".join(line.rstrip() for line in turns)
 
 
@@ -118,6 +119,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.writer.call_count, 2)
         self.mix.assert_not_called()
 
+    def test_daily_audit_checks_first_use_explanations_before_render(self):
+        opening = "Today we will cover the setup, measurements, and limits."
+        bare = "Today we will look at RouteSense-X and its results."
+        explained = ("Today we will look at a system that adjusts a robot arm when a tool catches. "
+                     "The authors call it RouteSense-X.")
+        for preview, verdict in [(bare, "HOLD"), (explained, "PASS")]:
+            with self.subTest(verdict=verdict):
+                config = {**self.config, "output_dir": str(self.root / verdict)}
+                self.writer.reset_mock()
+                self.mix.reset_mock()
+                script = good_script().replace(opening, preview, 1)
+                self.writer.side_effect = [(script, "writer-fixture"), (verdict, "audit-fixture")]
+                if verdict == "HOLD":
+                    with self.assertRaisesRegex(podcast.Held, "audit did not pass"):
+                        podcast.produce(config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
+                    self.mix.assert_not_called()
+                else:
+                    podcast.produce(config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
+                    self.mix.assert_called_once()
+                writer_call, audit_call = self.writer.call_args_list
+                self.assertIn("what it is and what it does or measures", writer_call.args[1])
+                self.assertIn("before or as it is first named", audit_call.args[1])
+                self.assertIn(script, audit_call.args[1])
+
     def test_conflicting_run_holds_before_any_provider_call(self):
         day_directory = Path(self.config["output_dir"]) / DAY
         day_directory.mkdir(parents=True)
@@ -143,7 +168,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreater(len(chunks), 1)
         self.assertEqual(" ".join(chunks), text.strip())
         turns, counts = parse_script(good_script())
-        self.assertEqual(len(turns), 10)
+        self.assertEqual(len(turns), 12)
         self.assertEqual(set(counts), {"Genie", "Samantha"})
 
 

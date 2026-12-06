@@ -15,6 +15,21 @@ python3 podcast.py check config.json
 
 The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The runner holds an unresolved writing or audit attempt for inspection. An audio retry reuses the completed script and audit. Keep the intent and receipt files when investigating failures.
 
+## Host introductions and pronunciation
+
+Keep the `Genie:` and `Samantha:` script labels as local voice assignments. Set `host_names` in `config.json` to choose spoken display names, for example `{"Genie": "Morgan", "Samantha": "Sam"}`. Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
+
+Start the preview with a plain-language problem. Explain what a key system, component, benchmark, dataset, or unfamiliar acronym does or measures before or as you first name it. The daily writer receives this instruction, and its separate audit checks the explanations before recording. Apply the same check by ear when reviewing edited dialogue.
+
+Spell `arXiv` in the transcript. Both voices render it as “archive” without adding a pronunciation announcement. To remember a confirmed correction, choose a local JSON file and set its path in the `pronunciations` field in `config.json`.
+
+```sh
+python3 pronunciation.py set /path/to/pronunciations.json "Tiago" "tee AH go"
+python3 podcast.py rerecord config.json --date YYYY-MM-DD
+```
+
+Use the spelling appropriate to the particular person. The two voices apply the dictionary at synthesis time. The original transcript keeps its spelling. A dictionary change produces a new recording revision even when the script is identical. An audio-level pass does not check pronunciation. Listen to uncertain words before saving a correction.
+
 ## Render a finished script
 
 Start every new turn with its speaker label. With `--named-hosts`, use `Genie:` and `Samantha:`. Genie uses Woof Juno and Samantha uses Kokoro `af_bella`. The generic mode casts by the total number of words. Run with the model paths configured as above.
