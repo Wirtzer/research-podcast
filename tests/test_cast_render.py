@@ -41,7 +41,9 @@ if mode == "timeout":
 if mode == "cancel":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
-    Path(trace + ".pids").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
+    receipt = Path(trace + ".pids.tmp")
+    receipt.write_text(f"{os.getpid()} {child.pid} {os.getppid()}", encoding="utf-8")
+    receipt.replace(Path(trace + ".pids"))
     child.wait()
 if mode == "error":
     sys.exit(4)
@@ -171,9 +173,7 @@ class CastRenderTests(unittest.TestCase):
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             if ready.exists():
-                pids = ready.read_text(encoding="utf-8").split()
-                if len(pids) == 2:
-                    return tuple(map(int, pids))
+                return tuple(map(int, ready.read_text(encoding="utf-8").split()))
             time.sleep(0.01)
         self.fail("fixture voice worker never recorded its process group")
 
@@ -194,7 +194,10 @@ class CastRenderTests(unittest.TestCase):
                 break
             time.sleep(0.02)
         else:
-            os.killpg(pids[0], signal.SIGKILL)
+            if active(pids[0]) or active(pids[1]):
+                os.killpg(pids[0], signal.SIGKILL)
+            if active(pids[2]):
+                os.kill(pids[2], signal.SIGKILL)
             self.fail(f"voice worker process group remained active: {pids}")
         self.assertEqual(list(self.root.glob(".podcast-*")), [])
         self.assertFalse(self.output.exists())
@@ -206,14 +209,15 @@ class CastRenderTests(unittest.TestCase):
                 command = [sys.executable, "-B", str(ROOT / "render.py"), self.script, self.output,
                            "--cast", "Zoey", "Juno", "--voice-renderer-json",
                            json.dumps(self.worker_command("cancel"))]
-                with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                      text=True) as renderer:
+                errors = self.root / "renderer.stderr"
+                with errors.open("w") as stderr, subprocess.Popen(command, stdout=subprocess.DEVNULL,
+                                                                 stderr=stderr) as renderer:
                     pids = self.worker_pids()
                     renderer.send_signal(signum)
-                    _, stderr = renderer.communicate(timeout=5)
+                    renderer.wait(timeout=5)
                     self.assertNotEqual(renderer.returncode, 0)
                     self.assert_cancelled(pids)
-                    self.assertIn(f"render cancelled by {signum.name}", stderr)
+                    self.assertIn(f"render cancelled by {signum.name}", errors.read_text(encoding="utf-8"))
 
     def test_daily_deadline_cleans_up_renderer_voice_worker_and_child(self):
         config = {"cast": {"speaker_one": "Zoey", "speaker_two": "Juno"},
@@ -231,11 +235,12 @@ class CastRenderTests(unittest.TestCase):
             "podcast.render_episode(json.loads(sys.argv[1]), pathlib.Path(sys.argv[2]), "
             "pathlib.Path(sys.argv[3]), 'Test', 12)"
         ), json.dumps(config), self.script, self.output]
-        with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.PIPE, text=True) as daily:
+        errors = self.root / "daily.stderr"
+        with errors.open("w") as stderr, subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL,
+                                                         stderr=stderr) as daily:
             pids = self.worker_pids()
             daily.terminate()
-            _, stderr = daily.communicate(timeout=8)
+            daily.wait(timeout=8)
             self.assertNotEqual(daily.returncode, 0)
             self.assert_cancelled(pids)
-            self.assertIn("render cancelled by SIGTERM", stderr)
+            self.assertIn("render cancelled by SIGTERM", errors.read_text(encoding="utf-8"))
