@@ -4,6 +4,8 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## Listen to two samples
 
+Use the volume control to unmute each player.
+
 ### Research paper · Zoey and Danny
 
 A 36-second exchange on why a long-context model can miss an answer in the middle of its input.
