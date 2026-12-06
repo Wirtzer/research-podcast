@@ -13,6 +13,8 @@ from render import kokoro_chunks, parse_script
 DAY = "2026-01-02"
 PASS = AudioLevels("speech-levels-v1", -22.0, -1.0, (), (), ())
 FAIL = AudioLevels("speech-levels-v1", -38.0, -18.0, (), (), ("too quiet",))
+FINDING = ("Threefold improvement | The source gives no such result | "
+           "Describe the measured effect qualitatively")
 
 
 def good_script():
@@ -111,12 +113,218 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.writer.call_count, 2)
         self.assertEqual(self.mix.call_count, 2)
 
-    def test_failed_audit_does_not_render_or_retry(self):
-        self.writer.side_effect = [(good_script(), "writer-fixture"), ("HOLD", "audit-fixture")]
+    def test_audit_without_findings_does_not_render_or_retry(self):
+        for index, verdict in enumerate(("HOLD", "HOLD\nNo findings available.",
+                                        "HOLD\nThreefold improvement | None | N/A",
+                                        f"HOLD\n```\n{FINDING}\n```")):
+            with self.subTest(verdict=verdict):
+                self.config["output_dir"] = str(self.root / str(index))
+                self.writer.reset_mock()
+                self.writer.side_effect = [(good_script(), "writer-fixture"), (verdict, "audit-fixture")]
+                for _ in range(2):
+                    with self.assertRaisesRegex(podcast.Held, "audit did not pass"):
+                        self.run_episode()
+                self.assertEqual(self.writer.call_count, 2)
+                self.mix.assert_not_called()
+
+    def test_audit_findings_reach_writer_and_only_the_approved_revision_renders(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        revised = good_script()
+        self.writer.side_effect = [
+            (original, "writer-original"), (f"HOLD\n{FINDING}", "audit-original"),
+            (revised, "writer-revised"), ("PASS", "audit-revised"),
+        ]
+
+        result = self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 4)
+        rewrite_prompt = self.writer.call_args_list[2].args[1]
+        self.assertIn(FINDING, rewrite_prompt)
+        self.assertIn("a threefold improvement", rewrite_prompt)
+        self.assertIn("Synthetic evidence only", rewrite_prompt)
+        self.assertIn(revised, self.writer.call_args_list[3].args[1])
+        self.assertEqual(result["writer_id"], "writer-revised")
+        self.assertEqual(result["audit_id"], "audit-revised")
+        ready = Path(self.config["output_dir"]) / DAY / "ready"
+        self.assertEqual((ready / "script.txt").read_text(), revised)
+        self.mix.assert_called_once()
+        self.assertEqual(self.run_episode(), result)
+        self.assertEqual(self.writer.call_count, 4)
+
+    def test_render_retry_reuses_the_approved_rewrite_and_audit(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        self.writer.side_effect = [
+            (original, "writer-original"), (f"HOLD\n{FINDING}", "audit-original"),
+            (good_script(), "writer-revised"), ("PASS", "audit-revised"),
+        ]
+        self.mix.side_effect = RuntimeError("local rendering did not complete")
+
+        with self.assertRaisesRegex(RuntimeError, "local rendering"):
+            self.run_episode()
+        self.mix.side_effect = self.fake_mix
+        result = self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 4)
+        self.assertEqual(result["audit_id"], "audit-revised")
+        self.assertEqual(result["audit_attempt"], 1)
+
+    def test_audit_revisions_stop_after_two_rewrites_across_runs(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        second = original.replace("threefold", "tenfold", 1)
+        third = original.replace("threefold", "hundredfold", 1)
+        findings = "HOLD\nReported improvement | The source does not give a multiplier | Describe the effect qualitatively"
+        self.writer.side_effect = [
+            (original, "writer-1"), (findings, "audit-1"),
+            (second, "writer-2"), (findings, "audit-2"),
+            (third, "writer-3"), (findings, "audit-3"),
+        ]
+
         for _ in range(2):
-            with self.assertRaisesRegex(podcast.Held, "audit did not pass"):
+            with self.assertRaisesRegex(podcast.Held, "audit did not pass.*revision"):
                 self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 6)
+        self.mix.assert_not_called()
+        archive = Path(self.config["output_dir"]) / DAY
+        self.assertFalse((archive / "ready").exists())
+        editable, source = podcast.edit_script(archive, DAY)
+        self.assertEqual(editable.read_text(), third)
+        self.assertEqual(source["source_status"], "held_draft")
+        self.assertEqual(source["draft_attempt"], 2)
+        editable.write_text(good_script())
+        self.assertEqual(podcast.edit_script(archive, DAY), (editable, source))
+        manual = podcast.rerecord(self.config, archive, DAY, mix=self.mix, inspect=lambda _: PASS)
+        self.assertEqual(manual["base_script_sha256"], podcast.sha(third.encode()))
+        self.assertEqual(manual["source_audit"], "not_run")
+        self.assertEqual(self.writer.call_count, 6)
+
+    def test_ambiguous_rewrite_and_reaudit_are_each_held_without_replay(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        findings = f"HOLD\n{FINDING}"
+        for ambiguous_stage in ("writer", "audit"):
+            with self.subTest(stage=ambiguous_stage):
+                self.config["output_dir"] = str(self.root / ambiguous_stage)
+                settled = [(original, "writer-1"), (findings, "audit-1")]
+                if ambiguous_stage == "audit":
+                    settled.append((good_script(), "writer-2"))
+                self.writer.reset_mock()
+                self.writer.side_effect = [*settled, TimeoutError("response lost")]
+                with self.assertRaises(TimeoutError):
+                    self.run_episode()
+                with self.assertRaisesRegex(podcast.Held, "attempted without a settled result"):
+                    self.run_episode()
+                self.assertEqual(self.writer.call_count, len(settled) + 1)
+                self.mix.assert_not_called()
+
+    def test_reused_auditor_response_holds_before_requesting_a_rewrite(self):
+        self.writer.side_effect = [
+            (good_script(), "shared-response"),
+            (f"HOLD\n{FINDING}", "shared-response"),
+        ]
+        with self.assertRaises(podcast.Held):
+            self.run_episode()
         self.assertEqual(self.writer.call_count, 2)
+        self.mix.assert_not_called()
+
+    def test_an_unchanged_rewrite_cannot_get_a_second_chance_to_pass(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        self.writer.side_effect = [
+            (original, "writer-original"), (f"HOLD\n{FINDING}", "audit-original"),
+            (original, "writer-revised"), ("PASS", "audit-revised"),
+        ]
+
+        with self.assertRaisesRegex(podcast.Held, "matches an earlier draft"):
+            self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 3)
+        self.mix.assert_not_called()
+
+    def test_a_later_attempt_with_missing_predecessor_holds_without_replay(self):
+        self.writer.side_effect = [(good_script(), "writer-1"), ("HOLD", "audit-1")]
+        with self.assertRaisesRegex(podcast.Held, "audit did not pass"):
+            self.run_episode()
+        archive = Path(self.config["output_dir"]) / DAY
+        (archive / "audit-attempts" / "2").mkdir(parents=True, mode=0o700)
+
+        with self.assertRaisesRegex(podcast.Held, "without its predecessor receipts"):
+            self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 2)
+        self.mix.assert_not_called()
+
+    def test_audit_intent_prevents_replaying_a_missing_writer(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        for attempt in (0, 1):
+            with self.subTest(attempt=attempt):
+                self.config["output_dir"] = str(self.root / str(attempt))
+                archive = Path(self.config["output_dir"]) / DAY
+                stage = archive / "audit-attempts" / "1" if attempt else archive
+                settled = [(original, "writer-1")]
+                if attempt:
+                    settled.extend([(f"HOLD\n{FINDING}", "audit-1"), (good_script(), "writer-2")])
+                self.writer.reset_mock()
+                self.writer.side_effect = [*settled, TimeoutError("audit response lost")]
+                with self.assertRaises(TimeoutError):
+                    self.run_episode()
+                (stage / "writer.json").unlink()
+                (stage / "writer-intent.json").unlink()
+
+                with self.assertRaisesRegex(podcast.Held, "audit attempt exists without its writer receipt"):
+                    self.run_episode()
+
+                self.assertEqual(self.writer.call_count, len(settled) + 1)
+                self.mix.assert_not_called()
+
+    def seed_pre_policy_episode(self, verdict):
+        # Captured from a settled draft and audit on main before bounded-audit support.
+        day = Path(self.config["output_dir"]) / DAY
+        day.mkdir(parents=True)
+        script = good_script()
+        records = {
+            "identity.json": {
+                "date": DAY,
+                "paper_sha256": "6fbd4f2c124695fdd0379c23e4aedf35c12df67634c16a525ba40bf7c8d3dac6",
+                "prompt_sha256": "dccbd11d5fda7a09c0e70563cd1545d13dcca34a0cfb6f7fe7696ba960b7293f",
+                "writer_model": self.config["writer_model"],
+            },
+            "writer.json": {
+                "provider_id": "writer-fixture", "text": script,
+                "request_sha256": "f036c915774ad25f6569db8cab2b5d656cd145fb786d4eff56a2ab72f292d67a",
+                "text_sha256": "c8bb4d5067b1990c32de5df0c201851a99da29963814747d978a2b8136697448",
+            },
+            "audit.json": {
+                "provider_id": "audit-fixture", "text": verdict,
+                "request_sha256": "6ee4fc2be7c93f70d3d083dc580231b05c724f58f8eed124e737910ca210f98b",
+                "text_sha256": podcast.sha(verdict.encode()),
+            },
+        }
+        for name, record in records.items():
+            (day / name).write_bytes(podcast.json_bytes(record))
+        return day
+
+    def test_pre_policy_pass_can_resume_and_an_existing_review_stays_on_its_original(self):
+        day = self.seed_pre_policy_episode("PASS")
+        review = day / "review"
+        review.mkdir()
+        original = good_script()
+        (review / "script.txt").write_text(original)
+        (review / "source.json").write_bytes(podcast.json_bytes({
+            "date": DAY, "origin": "draft", "base_script_sha256": podcast.sha(original.encode()),
+            "title": "Research podcast", "source_status": "settled_draft",
+        }))
+
+        self.assertEqual(self.run_episode()["audit_id"], "audit-fixture")
+        self.writer.assert_not_called()
+        editable, _ = podcast.edit_script(day, DAY)
+        self.assertEqual(editable.read_text(), original)
+        revision = podcast.rerecord(self.config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
+        self.assertEqual(revision["source_audit"], "not_run")
+
+    def test_pre_policy_hold_does_not_start_the_new_rewrite_loop(self):
+        self.seed_pre_policy_episode(f"HOLD\n{FINDING}")
+        with self.assertRaisesRegex(podcast.Held, "audit did not pass"):
+            self.run_episode()
+        self.writer.assert_not_called()
         self.mix.assert_not_called()
 
     def test_daily_audit_checks_first_use_explanations_before_render(self):
