@@ -7,7 +7,7 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 ![Animated podcast workflow with three imports, a failed source audit looping through error identification and script writing before re-audit, audio recovery, and a listening review](docs/podcast-workflow.gif)
 
 1. **Import.** Give the runner a [final paper packet](#run) from a research agent, a [completed newsletter roundup](#newsletter-and-document-episodes) with dated context, or a document.
-2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the draft against the source. If claims are unsupported or misstated, identify the errors, rewrite the script, and check the revised draft before recording.
+2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the draft against the source. If the audit identifies unsupported or misstated claims, the runner sends the findings back to the writer and audits the revised script before recording.
 3. **Record and check.** The voices run locally. The runner assembles the MP3 and checks its loudness, peaks, and silence before saving a verified episode.
 4. **Listen and decide.** Listen for errors and fact-check changed wording. Export the checked MP3 when it’s ready to share. If the script needs changes, revise a working copy, re-record locally, run the same MP3 checks, and review the revision again.
 
@@ -59,7 +59,9 @@ flowchart TD
 
 </details>
 
-The automated runner holds an attempt after a failed source audit and preserves its receipt. To follow the re-audit loop, identify errors against the source and start a new audited writing attempt. For a manual revision, the [`edit` and `rerecord` workflow](#edit-and-re-record-an-episode) relies on the reviewer to fact-check the revised claims. If the audio check fails, correct the local rendering issue and retry recording with the saved script. The replacement MP3 must pass the same checks before export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
+New episodes allow up to two rewrites and three audits. The auditor returns `PASS` to approve a draft. A `HOLD` report names the passage, the problem, and a correction supported by the source. Each rewrite uses the same source and cast and gets a separate audit. The runner holds the episode for review if the cap is reached, the audit returns no usable findings, or a provider attempt has no settled receipt. It records only a draft that passed. Existing episode archives keep the audit policy they started with.
+
+For a manual revision, the [`edit` and `rerecord` workflow](#edit-and-re-record-an-episode) relies on the reviewer to fact-check revised claims. If the audio check fails, correct the local rendering issue and retry recording with the saved script. The replacement MP3 must pass the same checks before export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
 
 ## Run
 
@@ -72,7 +74,7 @@ python3 podcast.py run config.json
 python3 podcast.py check config.json
 ```
 
-The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The runner holds an unresolved writing or audit attempt for inspection. An audio retry reuses the completed script and audit. Keep the intent and receipt files when investigating failures.
+The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The episode's numbered `audit-attempts` directories keep private request fingerprints, revised drafts, and audit findings. An audio retry reuses the approved script and audit. Keep the intent and receipt files when investigating failures.
 
 ## Cast the two hosts
 

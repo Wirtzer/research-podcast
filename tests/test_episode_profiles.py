@@ -74,6 +74,9 @@ class EpisodeProfileTests(unittest.TestCase):
                     config.update(casting=cast, voice_renderer=["voice-fixture"])
                     identity.update(cast=cast, host_names={"Speaker One": "Zoey", "Speaker Two": "Juno"})
                     script = cast_script("Zoey", "Juno")
+                day = output / DAY
+                day.mkdir(parents=True)
+                (day / "identity.json").write_bytes(podcast.json_bytes(identity))
                 self.call.reset_mock()
                 self.call.side_effect = [(script, "writer"), ("PASS", "audit")]
                 self.mix.side_effect = RuntimeError("local failure")
@@ -211,8 +214,8 @@ class EpisodeProfileTests(unittest.TestCase):
         writer, audit = (call.args[1] for call in self.call.call_args_list)
         self.assertEqual(podcast.sha(writer.encode()),
                          "d76ae98f7ac31f300079e4b4fd13b03e2bb02d10b5f17d89ab3cdd29232a39ae")
-        self.assertEqual(podcast.sha(audit.removesuffix(short_script()).encode()),
-                         "8310aa1f3c4e21363263571f34aa0bef19f35ee58d335b274ff448e6f1766743")
+        self.assertIn("HOLD on the first line", audit)
+        self.assertIn("Passage | Problem | Correction", audit)
         self.assertIn("then cover weather, then markets", writer)
         self.assertIn("weather, markets, and every topic in checklist order", audit)
         for prompt in writer, audit:
@@ -223,6 +226,36 @@ class EpisodeProfileTests(unittest.TestCase):
         podcast.edit_script(day, DAY)
         revision = podcast.rerecord(config, day, DAY, mix=self.mix, inspect=lambda _: PASS)
         self.assertEqual(revision["source_sha256"], receipt["source_sha256"])
+
+    def test_newsletter_rewrite_reuses_the_pinned_evidence_and_cast(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
+        packet = {"date": DAY, "profile": "newsletter", "title": "Morning newsletter", "text": "Fixture synopsis.",
+                  "topics": [], "opening_format": "daily-briefing-v1",
+                  "context": {"weather": {"status": "unavailable"}, "markets": {"status": "unavailable"}},
+                  "provenance": {"run_id": "private producer receipt"}}
+        revised = (short_script().replace("Today we'll cover the process and its supporting examples.",
+                    "It's Friday, January second. And this is your Daily Briefing. How are morning commuters adapting?")
+                    .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
+                    .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        original = revised.replace("an ordinary process", "a snow emergency", 1)
+        findings = "Snow emergency | The source lacks a forecast | Say that the forecast is unavailable"
+        self.call.side_effect = [(original, "writer-1"), (f"HOLD\n{findings}", "audit-1"),
+                                 (revised, "writer-2"), ("PASS", "audit-2")]
+
+        with patch.object(episode_sources, "load_source", return_value=packet) as load_source:
+            receipt = self.run_episode(config)
+
+        load_source.assert_called_once_with(config, DAY, "newsletter")
+        _, first_audit, writer, second_audit = (call.args[1] for call in self.call.call_args_list)
+        for prompt in (first_audit, writer, second_audit):
+            self.assertIn('"weather": {"status": "unavailable"}', prompt)
+            self.assertNotIn("private producer receipt", prompt)
+        self.assertIn(findings, writer)
+        self.assertIn(revised, second_audit)
+        self.assertEqual(receipt["cast"], cast)
+        self.assertEqual(receipt["audit_id"], "audit-2")
+        self.assertEqual(receipt["audit_attempt"], 1)
 
     def test_new_newsletter_opening_is_required_for_produce_and_rerecord(self):
         prefix = "It's Friday, January second. And this is your Daily Briefing."
