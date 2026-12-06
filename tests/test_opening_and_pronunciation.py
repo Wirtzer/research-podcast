@@ -26,6 +26,12 @@ class OpeningTests(unittest.TestCase):
         with self.assertRaisesRegex(podcast.Held, "preview what this episode"):
             self.validate(SCRIPT.replace("Today we will cover the setup, measurements, and limits. ", ""))
 
+    def test_today_in_a_result_is_not_an_episode_preview(self):
+        script = SCRIPT.replace("Today we will cover the setup, measurements, and limits.",
+                                "Researchers finished the task today using a different tool.")
+        with self.assertRaisesRegex(podcast.Held, "preview what this episode"):
+            self.validate(script)
+
     def test_topic_before_second_host_is_rejected(self):
         preview = "Today we will cover the setup, measurements, and limits."
         legacy = ("Genie: I'm Genie. " + preview + "\nSamantha: I'm Samantha.\n"
