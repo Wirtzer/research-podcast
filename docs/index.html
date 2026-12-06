@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Listen to Research Podcast</title>
+  <style>
+    :root {
+      --paper: #f7f5ee;
+      --card: #fffefa;
+      --ink: #242422;
+      --muted: #565752;
+      --line: #dcd8ce;
+      --research: #395a87;
+      --briefing: #805537;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #171a1e;
+        --card: #202429;
+        --ink: #f3f0e9;
+        --muted: #c4c2bc;
+        --line: #43464a;
+        --research: #a8c9fa;
+        --briefing: #f0bc8f;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font: 1rem/1.6 system-ui, sans-serif;
+    }
+    main {
+      width: min(64rem, calc(100% - 2rem));
+      margin: 0 auto;
+      padding: clamp(2rem, 7vw, 5rem) 0;
+    }
+    header { max-width: 37rem; margin-bottom: clamp(1.75rem, 4vw, 3rem); }
+    h1, h2 { font-family: Georgia, serif; font-weight: 400; line-height: 1.12; }
+    h1 { font-size: clamp(2.45rem, 6.5vw, 4.6rem); letter-spacing: -.05em; margin: .25em 0; }
+    h2 { font-size: clamp(1.6rem, 3vw, 2.2rem); letter-spacing: -.035em; margin: 0 0 .15em; }
+    p { margin: .4rem 0; }
+    .intro, .cast, .description { color: var(--muted); }
+    .site-link { font-size: .9rem; text-underline-offset: .18em; }
+    .clips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    .clip {
+      --accent: var(--research);
+      scroll-margin-top: 1rem;
+      display: flex;
+      flex-direction: column;
+      background: var(--card);
+      padding: clamp(1.1rem, 3.6vw, 2.2rem);
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--accent);
+      border-radius: .6rem;
+    }
+    #briefing { --accent: var(--briefing); }
+    .cast { font-size: .96rem; margin-bottom: 1rem; }
+    .description { margin-bottom: 1.6rem; }
+    audio { display: block; width: 100%; margin: auto 0 1rem; }
+    .links { display: flex; flex-wrap: wrap; gap: .45rem 1.2rem; font-size: .9rem; }
+    a { color: var(--accent, var(--research)); text-underline-offset: .15em; }
+    a:focus-visible { outline: 2px solid var(--accent, var(--research)); outline-offset: .22em; }
+    @media (max-width: 44rem) { .clips { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <a class="site-link" href="https://github.com/Wirtzer/research-podcast">Research Podcast on GitHub</a>
+      <h1>Listen to two samples</h1>
+      <p class="intro">Two short conversations, recorded with four local voices.</p>
+    </header>
+    <div class="clips">
+      <section class="clip" id="research" aria-labelledby="research-title">
+        <h2 id="research-title">Research paper</h2>
+        <p class="cast">Zoey and Danny</p>
+        <p class="description">Why an AI model can miss an answer in the middle of a long document.</p>
+        <audio controls preload="metadata" aria-label="Research paper sample with Zoey and Danny" src="samples/research.mp3"></audio>
+        <div class="links">
+          <a href="samples/research.mp3" download>Download MP3</a>
+          <a href="samples/research.txt">Transcript</a>
+          <a href="https://arxiv.org/abs/2307.03172">Research paper</a>
+        </div>
+      </section>
+      <section class="clip" id="briefing" aria-labelledby="briefing-title">
+        <h2 id="briefing-title">Daily Briefing</h2>
+        <p class="cast">Alba and Juno</p>
+        <p class="description">An archived December 5, 2024 evening briefing on New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai).</p>
+        <audio controls preload="metadata" aria-label="Daily Briefing sample with Alba and Juno" src="samples/newsletter.mp3"></audio>
+        <div class="links">
+          <a href="samples/newsletter.mp3" download>Download MP3</a>
+          <a href="samples/newsletter.txt">Transcript</a>
+          <a href="https://github.com/Wirtzer/research-podcast#listen-to-two-samples">Briefing sources</a>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
