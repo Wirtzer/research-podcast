@@ -238,7 +238,7 @@ class EpisodeProfileTests(unittest.TestCase):
                                   "summary": "Rain with a high near 48.", "source": "Forecast fixture",
                                   "as_of": "2026-01-02T05:30:00-08:00"},
                       "markets": {"status": "available", "session": "intraday", "session_date": DAY,
-                                  "summary": "Stocks were down while a chipmaker rose four percent.",
+                                  "summary": "Stocks were down. Example Chip Fund tracks chip stocks and fell four percent.",
                                   "source": "Markets fixture", "as_of": "2026-01-02T11:02:00-05:00"},
                   },
                   "provenance": {"run_id": "private producer receipt"}}
@@ -281,7 +281,11 @@ class EpisodeProfileTests(unittest.TestCase):
                     self.assertIn("standout move", prompt)
                     self.assertIn('"session": "intraday"', prompt)
                     self.assertIn('"as_of": "2026-01-02T05:30:00-08:00"', prompt)
+                    self.assertIn("Example Chip Fund tracks chip stocks", prompt)
                     self.assertNotIn("private producer receipt", prompt)
+                self.assertIn("one or two named examples", writer)
+                self.assertIn("what a fund tracks", writer)
+                self.assertIn("named examples and descriptions match the snapshot", audit)
                 path, _ = podcast.edit_script(day, DAY)
                 path.write_text(draft.replace("Daily Briefing", "Weekly Briefing"), encoding="utf-8")
                 with self.assertRaisesRegex(podcast.Held, "Daily Briefing"):

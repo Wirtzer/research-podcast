@@ -709,8 +709,9 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None) -> t
                 "Keep the forecast issuance time out of the dialogue. Use market direction from the supplied "
                 "session. Say premarket for premarket figures, use a natural time reference that matches an "
                 "intraday snapshot, and explicitly date a reported close. Use the market timestamp to qualify "
-                "the report without reading out the exact minute. Mention a genuinely standout move when the "
-                "supplied market evidence supports it. Attribute the weather and market figures to their sources. "
+                "the report without reading out the exact minute. When the snapshot supports it, illustrate a "
+                "standout move with one or two named examples. Explain in plain language what a fund tracks or "
+                "what a company does, using only supplied details. Attribute the weather and market figures to their sources. "
                 "Preserve the material contributions, comparisons, attribution, and uncertainty for each topic. "
             )
             audit = (
@@ -721,7 +722,8 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None) -> t
                 "topic in checklist order. Check the forecast for supported conditions, high, and rain details. "
                 "Hold instantaneous observations used as forecasts or a spoken forecast issuance time. Check "
                 "availability, market direction, source attributions, and an evidence-supported standout move "
-                "when supplied. Require accurate session labels and an explicit date for a reported close. "
+                "when supplied. Check that named examples and descriptions match the snapshot, and their moves "
+                "match its reporting session. Require accurate session labels and an explicit date for a reported close. "
                 "Check that the intraday timing fits the snapshot. Hold unsupported claims about the latest "
                 "close or market moves. Preserve source qualifications. "
             )

@@ -80,7 +80,7 @@ Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind:
 }
 ```
 
-Use `markets.session: "intraday"` for verified US cash-market figures from 9:30 a.m. to before 4 p.m. Eastern on the edition date. Use `"premarket"` from 4 a.m. to before 9:30 a.m. Eastern, or `"reported_close"` with the actual timestamp of a verified closing session. Check the data provider's trading date and early closes when preparing the snapshot. A particularly large or consequential move can go in the market summary with evidence for its significance. The writer uses the session to qualify market direction and dates any close it cites. The snapshot retains both provider timestamps. Editions started under the original newsletter format continue to use their saved opening and evidence.
+Use `markets.session: "intraday"` for verified US cash-market figures from 9:30 a.m. to before 4 p.m. Eastern on the edition date. Use `"premarket"` from 4 a.m. to before 9:30 a.m. Eastern, or `"reported_close"` with the actual timestamp of a verified closing session. Check the data provider's trading date and early closes when preparing the snapshot. For a standout move, the market summary can include one or two verified company or fund names and a short explanation of what each does or tracks. The writer uses the session to qualify market direction and dates any close it cites. The snapshot retains both provider timestamps. Editions started under the original newsletter format continue to use their saved opening and evidence.
 
 ```json
 {
