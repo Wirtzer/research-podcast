@@ -27,6 +27,12 @@ def short_script():
     return "\n".join(line.rstrip() for line in turns)
 
 
+def briefing_packet():
+    return {"date": DAY, "profile": "newsletter", "title": "Test newsletter",
+            "text": "The transit agency reported a new schedule.", "topics": [], "opening_format": "daily-briefing-v1",
+            "context": {"weather": {"status": "unavailable"}, "markets": {"status": "unavailable"}}}
+
+
 class EpisodeProfileTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -256,6 +262,72 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertEqual(receipt["cast"], cast)
         self.assertEqual(receipt["audit_id"], "audit-2")
         self.assertEqual(receipt["audit_attempt"], 1)
+
+    def test_daily_briefing_audit_returns_invented_doubt_for_rewrite(self):
+        config = {**self.config, "profile": "newsletter"}
+        packet = briefing_packet()
+        packet["text"] += " The agency did not say when the holiday routes will change."
+        script = short_script().replace(
+            "Today we'll cover the process and its supporting examples.",
+            "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters.",
+        )
+        handoff = "Hey Genie, what did the document say and which example makes the idea clearest?"
+        question = "Hey Genie, what does the new schedule mean for commuters?"
+        doubt = "Hey Genie, do we think it's true when only one person says it?"
+        caveat = "The transit agency reported a new schedule. It did not say when the holiday routes will change."
+        revised = script.replace(handoff, question, 1).replace("Genie: The document describes",
+                                                               f"Genie: {caveat} The document describes", 1)
+        first = revised.replace(question, doubt, 1)
+        finding = "Do we think it's true | The hosts introduce doubt about the reported claim | Ask what changes for commuters"
+
+        def provider(_config, prompt, _nonce):
+            if prompt.startswith("Audit"):
+                criteria, dialogue = prompt.split("\n\nDialogue for audit:\n", 1)
+                self.assertIn("Hold invented skepticism", criteria)
+                self.assertIn("Preserve uncertainty stated in the source", criteria)
+                self.assertIn(caveat, dialogue)
+                self.mix.assert_not_called()
+                if doubt in dialogue:
+                    return f"HOLD\n{finding}", "audit-1"
+                self.assertIn(question, dialogue)
+                return "PASS", "audit-2"
+            self.assertIn("Summarize what was reported", prompt)
+            self.assertIn("Clarify what happened", prompt)
+            self.assertNotIn("asks at least three questions", prompt)
+            if "Revise the prior dialogue" in prompt:
+                self.assertIn(finding, prompt)
+                return revised, "writer-2"
+            return first, "writer-1"
+
+        self.call.side_effect = provider
+        with patch.object(episode_sources, "load_source", return_value=packet):
+            receipt = self.run_episode(config)
+        day = podcast.episode_directory(config, DAY)
+        self.assertEqual(receipt["audit_attempt"], 1)
+        self.assertEqual((day / "ready/script.txt").read_text(), revised)
+        self.mix.assert_called_once()
+
+    def test_started_daily_briefing_preserves_exact_writer_and_audit_prompts(self):
+        config = {**self.config, "profile": "newsletter"}
+        packet = briefing_packet()
+        day = podcast.episode_directory(config, DAY)
+        day.mkdir(mode=0o700, parents=True)
+        with patch.object(episode_sources, "load_source", return_value=packet):
+            _, binding = podcast.pin_episode_source(day, config, DAY, {"profile": "newsletter"}, None)
+        identity = {**binding, "date": DAY, "writer_model": config["writer_model"], "audit_policy": podcast.AUDIT_POLICY,
+                    "prompt_sha256": "3890b02d9510858ee8e586ecede41b2014c2dbdde7c78c452b1d4c8f1dcb2624"}
+        (day / "identity.json").write_bytes(podcast.json_bytes(identity))
+        script = short_script().replace(
+            "Today we'll cover the process and its supporting examples.",
+            "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters.",
+        )
+        self.call.side_effect = [(script, "writer"), ("PASS", "audit")]
+        self.run_episode(config)
+        writer, audit = (call.args[1] for call in self.call.call_args_list)
+        self.assertEqual(podcast.sha(writer.encode()), "7120d97c121118bd1ce61a2bea3d3af55ba535e9787006de3d3a32c78aa66939")
+        self.assertEqual(podcast.sha(audit.removesuffix(script).encode()),
+                         "c3f0f71e941d228971336b166ac0e4d1e1ee46290879e7a2c5bc7df27db7e7ff")
+        self.assertEqual((day / "identity.json").read_bytes(), podcast.json_bytes(identity))
 
     def test_new_newsletter_opening_is_required_for_produce_and_rerecord(self):
         prefix = "It's Friday, January second. And this is your Daily Briefing."

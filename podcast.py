@@ -35,6 +35,7 @@ PAPER_LIMIT = 180_000
 SOURCE_LIMIT = 1_100_000
 SCRIPT_LIMIT = 40_000
 AUDIT_POLICY = "bounded-revisions-v1"
+NEWSLETTER_DIALOGUE_STYLE = "reported-summary-v1"
 MAX_AUDIT_REVISIONS = 2
 MAX_AUDIT_FINDINGS_BYTES = 1600
 MAX_AUDIT_FINDINGS_LINES = 6
@@ -701,7 +702,7 @@ def research_prompts(paper: dict, prompt: bytes, names: dict[str, str], cast: di
 
 
 def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
-                    revisions: bool = False) -> tuple[str, str, str]:
+                    revisions: bool = False, newsletter_summary: bool = True) -> tuple[str, str, str]:
     evidence = {key: packet[key] for key in ("date", "title", "text", "topics")}
     briefing_prefix = daily_briefing_prefix(packet)
     preview = "Start turn three with Today or In this episode and preview the specific topics. "
@@ -771,14 +772,32 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "a mistaken publication date. "
         )
     interviewer, explainer = SPEAKER_LABELS if cast is not None else ("Samantha", "Genie")
+    handoffs = (f"{interviewer} asks at least three questions, including one directly addressing the other host by "
+                "speaking their actual name. ")
+    if briefing_prefix and newsletter_summary:
+        handoffs = (
+            f"At a natural handoff, {interviewer} asks a direct question using the other host's spoken name. "
+            "Clarify what happened, give useful context, or explain what changes for listeners. "
+        )
+        coverage += (
+            "Summarize what was reported. Attribute a statement, allegation, or estimate to the named party or "
+            "outlet when needed. State specific uncertainties and differing accounts when the evidence includes "
+            "them. Avoid staged disbelief, debates about whether to trust the reporting, and doubt manufactured "
+            "from the number of sources. "
+        )
+        audit += (
+            "Hold invented skepticism, including talk about whether to believe a claim solely because one "
+            "person or outlet reported it. Ask the writer to replace that exchange with attributed reporting "
+            "or a question about the facts, context, or impact. Preserve uncertainty stated in the source, "
+            "attribute allegations and estimates, and explain material differences between reported accounts. "
+        )
     writer = (
         purpose + "Return dialogue only, one physical line per turn. "
         f"Use exactly the labels {interviewer} and {explainer}. Use these display names: "
         f"{json.dumps(names, ensure_ascii=False)}. Open with short, standalone named introductions from "
         f"{interviewer} and then {explainer}. " + preview +
         "Alternate 10 or more turns and write 400–3000 words. "
-        f"{interviewer} asks at least three questions, including one directly addressing the other host by "
-        "speaking their actual name. Explain unfamiliar terms when they first appear. "
+        + handoffs + "Explain unfamiliar terms when they first appear. "
         + coverage + "Ground substantive claims in the supplied evidence. Use no tools."
     )
     audit += (audit_preview + "unfamiliar terms are explained when "
@@ -870,8 +889,14 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
         runtime = configured_voice_runtime(config, cast)
         if scope:
             packet, binding = pin_episode_source(day_dir, config, day, scope, previous)
-            writer_prompt, audit_prompt, prompt_digest = profile_prompts(packet, names, cast, revisions=revisions)
+            newsletter_summary = (packet.get("opening_format") == DAILY_BRIEFING_FORMAT and (
+                previous is None or previous.get("newsletter_dialogue_style") == NEWSLETTER_DIALOGUE_STYLE
+            ))
+            writer_prompt, audit_prompt, prompt_digest = profile_prompts(
+                packet, names, cast, revisions=revisions, newsletter_summary=newsletter_summary)
             identity = {**binding, "prompt_sha256": prompt_digest}
+            if newsletter_summary:
+                identity["newsletter_dialogue_style"] = NEWSLETTER_DIALOGUE_STYLE
             paper_metadata = {}
         else:
             packet = load_paper(config, day)
