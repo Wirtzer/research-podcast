@@ -25,12 +25,14 @@ from zoneinfo import ZoneInfo
 from audio_levels import measure
 from casting import SPEAKER_LABELS, SPEAKER_SLOTS, VOICE_POOL, validate_cast, voice_renderer_command
 from pronunciation import MAX_DICTIONARY_BYTES, load_pronunciations
-from render import parse_script
+from render import CastCancellation, parse_script
 
 ROOT = Path(__file__).resolve().parent
 PAPER_LIMIT = 180_000
 SCRIPT_LIMIT = 40_000
 AUDIO_LIMIT = 64 * 1024 ** 2
+RENDER_TIMEOUT = 1200
+RENDER_CANCEL_GRACE = 5
 DEFAULT_HOST_NAMES = {"Genie": "Genie", "Samantha": "Samantha"}
 EPISODE_PREVIEW = re.compile(
     r"^(?:today(?:['’]s episode)?|(?:in|on|for) this episode)\b[, :]*\s+(?P<topic>[^.!?]+)",
@@ -295,7 +297,12 @@ def render_episode(config: dict, script: Path, audio: Path, title: str, words: i
         command.append("--named-hosts")
     if dictionary := config.get("pronunciations"):
         command.extend(("--pronunciations", dictionary))
-    subprocess.run(command, timeout=1200, check=True)
+    if cast:
+        cancellation = CastCancellation()
+        with cancellation.listen():
+            cancellation.run(command, timeout=RENDER_TIMEOUT, cancel_grace=RENDER_CANCEL_GRACE)
+    else:
+        subprocess.run(command, timeout=RENDER_TIMEOUT, check=True)
     raw = subprocess.check_output([os.environ.get("PODCAST_FFPROBE", "ffprobe"), "-v", "error",
                                    "-show_entries", "format=duration", "-of", "csv=p=0", audio], timeout=20)
     duration = float(raw)

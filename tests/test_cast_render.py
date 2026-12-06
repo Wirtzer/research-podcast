@@ -3,10 +3,15 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
+
+import podcast
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +24,10 @@ FAKE_RENDERER = """
 import array
 import json
 import math
+import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import time
 import wave
@@ -30,6 +38,11 @@ with Path(trace).open("a", encoding="utf-8") as stream:
     stream.write(json.dumps([voice, jobs, output_dir]) + "\\n")
 if mode == "timeout":
     time.sleep(20)
+if mode == "cancel":
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+    Path(trace + ".pids").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
+    child.wait()
 if mode == "error":
     sys.exit(4)
 for job in jobs:
@@ -66,13 +79,16 @@ class CastRenderTests(unittest.TestCase):
         self.script.write_text(DIALOGUE, encoding="utf-8")
         self.output = self.root / "episode.mp3"
 
+    def worker_command(self, mode):
+        return [sys.executable, str(self.worker), mode, str(self.trace)]
+
     def render(self, voices=("Zoey", "Juno"), *options, mode="ok", command=None):
         launcher = [sys.executable, "-B", str(ROOT / "render.py")]
         if mode == "timeout":
             launcher = [sys.executable, "-B", "-c",
                         "import render; render.VOICE_TIMEOUT = 0.2; raise SystemExit(render.main())"]
         if command is None:
-            command = [sys.executable, str(self.worker), mode, str(self.trace)]
+            command = self.worker_command(mode)
         return subprocess.run([*launcher, self.script, self.output, "--cast", *voices,
                                "--voice-renderer-json", json.dumps(command), *options], cwd=ROOT,
                               capture_output=True, text=True, timeout=20)
@@ -149,3 +165,77 @@ class CastRenderTests(unittest.TestCase):
         self.assertIn("requires Speaker One and Speaker Two", result.stderr)
         self.assertFalse(self.trace.exists())
         self.assertFalse(self.output.exists())
+
+    def worker_pids(self):
+        ready = self.trace.with_suffix(".jsonl.pids")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if ready.exists():
+                pids = ready.read_text(encoding="utf-8").split()
+                if len(pids) == 2:
+                    return tuple(map(int, pids))
+            time.sleep(0.01)
+        self.fail("fixture voice worker never recorded its process group")
+
+    def assert_cancelled(self, pids):
+        def active(pid):
+            try:
+                os.kill(pid, 0)
+                if sys.platform == "linux":
+                    status = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+                    return status.rsplit(") ", 1)[1].split()[0] != "Z"
+                return True
+            except (ProcessLookupError, FileNotFoundError):
+                return False
+
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if not any(map(active, pids)):
+                break
+            time.sleep(0.02)
+        else:
+            os.killpg(pids[0], signal.SIGKILL)
+            self.fail(f"voice worker process group remained active: {pids}")
+        self.assertEqual(list(self.root.glob(".podcast-*")), [])
+        self.assertFalse(self.output.exists())
+
+    def test_direct_cancel_cleans_up_voice_worker_and_child(self):
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signum=signum):
+                self.trace.with_suffix(".jsonl.pids").unlink(missing_ok=True)
+                command = [sys.executable, "-B", str(ROOT / "render.py"), self.script, self.output,
+                           "--cast", "Zoey", "Juno", "--voice-renderer-json",
+                           json.dumps(self.worker_command("cancel"))]
+                with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                      text=True) as renderer:
+                    pids = self.worker_pids()
+                    renderer.send_signal(signum)
+                    _, stderr = renderer.communicate(timeout=5)
+                    self.assertNotEqual(renderer.returncode, 0)
+                    self.assert_cancelled(pids)
+                    self.assertIn(f"render cancelled by {signum.name}", stderr)
+
+    def test_daily_deadline_cleans_up_renderer_voice_worker_and_child(self):
+        config = {"cast": {"speaker_one": "Zoey", "speaker_two": "Juno"},
+                  "voice_renderer": self.worker_command("cancel")}
+        with patch.object(podcast, "RENDER_TIMEOUT", 1.5):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                podcast.render_episode(config, self.script, self.output, "Test", 12)
+        self.assert_cancelled(self.worker_pids())
+
+    def test_daily_sigterm_cleans_up_renderer_voice_worker_and_child(self):
+        config = {"cast": {"speaker_one": "Zoey", "speaker_two": "Juno"},
+                  "voice_renderer": self.worker_command("cancel")}
+        command = [sys.executable, "-B", "-c", (
+            "import json, pathlib, podcast, sys; "
+            "podcast.render_episode(json.loads(sys.argv[1]), pathlib.Path(sys.argv[2]), "
+            "pathlib.Path(sys.argv[3]), 'Test', 12)"
+        ), json.dumps(config), self.script, self.output]
+        with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.PIPE, text=True) as daily:
+            pids = self.worker_pids()
+            daily.terminate()
+            _, stderr = daily.communicate(timeout=8)
+            self.assertNotEqual(daily.returncode, 0)
+            self.assert_cancelled(pids)
+            self.assertIn("render cancelled by SIGTERM", stderr)

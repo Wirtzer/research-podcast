@@ -71,7 +71,7 @@ python3 render.py dialogue.txt episode.mp3 --named-hosts
 python3 render.py dialogue.txt preview.mp3 --named-hosts --preview-turns 4
 ```
 
-Audio settings and random seeds are fixed. Reproducibility depends on keeping the models and runtimes fixed as well. The script-writing and auditing stages call a language model and their first outputs can vary. Edition receipts retain the script and audio hashes.
+The selected cast and finished script are saved with the episode. Identical audio on a fresh render depends on the voice engine, its sampling behavior, and the installed model and runtime. Edition receipts retain the script and MP3 hashes so saved editions can be verified.
 
 ## Edit and re-record an episode
 

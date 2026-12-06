@@ -191,7 +191,7 @@ class CastingWorkflowTests(unittest.TestCase):
         self.mix.assert_not_called()
 
     def test_renderer_cli_receives_effective_cast_and_local_command_in_slot_order(self):
-        with patch.object(podcast.subprocess, "run") as run, \
+        with patch.object(podcast.CastCancellation, "run") as run, \
                 patch.object(podcast.subprocess, "check_output", return_value=b"500"):
             self.assertEqual(podcast.render_episode({**self.config, "cast": self.cast},
                              self.root / "script.txt", self.root / "episode.mp3", "Fixture", 1500), 500)

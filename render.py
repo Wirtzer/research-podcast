@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 import json
 import os
@@ -40,6 +41,61 @@ JUNO_CREDIT = "Voice by Underdog Woof (underdog.ai)"
 class Turn:
     speaker: str
     text: str
+
+
+class CastCancellation:
+    def __init__(self):
+        self.received = None
+        self.waiting = False
+
+    def check(self):
+        if self.received is not None:
+            raise ValueError(f"render cancelled by {self.received.name}")
+
+    def receive(self, signum, _frame):
+        if self.received is None:
+            self.received = signal.Signals(signum)
+            if self.waiting:
+                self.check()
+
+    @contextmanager
+    def listen(self):
+        previous = {sig: signal.signal(sig, self.receive) for sig in (signal.SIGTERM, signal.SIGINT)}
+        try:
+            yield
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+
+    def run(self, command, *, timeout=None, capture=False, cancel_grace=0):
+        output = subprocess.PIPE if capture else None
+        self.check()
+        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+                              start_new_session=True, text=True) as child:
+            try:
+                # Raise asynchronously only after the process is available for cleanup.
+                self.waiting = True
+                self.check()
+                stdout, stderr = child.communicate(timeout=timeout)
+            except (ValueError, subprocess.TimeoutExpired):
+                self.waiting = False
+                if cancel_grace:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=cancel_grace)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        raise
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                raise
+            finally:
+                self.waiting = False
+        self.check()
+        result = subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+        result.check_returncode()
+        return result
 
 
 def parse_script(source: str) -> tuple[list[Turn], dict[str, int]]:
@@ -86,9 +142,12 @@ def kokoro_chunks(text: str) -> list[str]:
     return chunks + [text]
 
 
-def ffmpeg(*args: str | Path, capture: bool = False) -> subprocess.CompletedProcess:
-    return subprocess.run([FFMPEG, "-hide_banner", "-nostdin", *args], check=True, text=True,
-                          capture_output=capture)
+def ffmpeg(*args: str | Path, capture: bool = False,
+           cancellation: CastCancellation | None = None) -> subprocess.CompletedProcess:
+    command = [FFMPEG, "-hide_banner", "-nostdin", *args]
+    if cancellation is not None:
+        return cancellation.run(command, capture=capture)
+    return subprocess.run(command, check=True, text=True, capture_output=capture)
 
 
 def render_kokoro(jobs: list[dict[str, str | float]], scratch: Path) -> None:
@@ -100,10 +159,10 @@ def render_kokoro(jobs: list[dict[str, str | float]], scratch: Path) -> None:
                    check=True, stdout=subprocess.DEVNULL)
 
 
-def shorten_gaps(signal, path: Path, np):
+def shorten_gaps(signal, path: Path, np, cancellation: CastCancellation | None = None):
     """Shorten quiet intervals with the same threshold and fades as the preview."""
     report = ffmpeg("-i", path, "-af", "silencedetect=n=-45dB:d=0.60",
-                    "-f", "null", "-", capture=True)
+                    "-f", "null", "-", capture=True, cancellation=cancellation)
     cuts = []
     for match in re.finditer(r"silence_start: (\S+).*?silence_end: (\S+)", report.stderr, re.S):
         start, end = map(float, match.groups())
@@ -161,7 +220,8 @@ def build_audio(turns: list[Turn], genie: str, scratch: Path, title: str) -> Pat
 
 
 def build_cast_audio(turns: list[Turn], cast: dict[str, str], command: list[str],
-                     pronunciations: dict[str, str], scratch: Path, title: str) -> Path:
+                     pronunciations: dict[str, str], scratch: Path, title: str,
+                     cancellation: CastCancellation) -> Path:
     if len(turns) > 9999:
         raise ValueError("--cast supports at most 9999 turns")
     clips = [[] for _ in turns]
@@ -181,18 +241,12 @@ def build_cast_audio(turns: list[Turn], cast: dict[str, str], command: list[str]
         output_dir.mkdir()
         job_file = scratch / f"voice-{position}.json"
         job_file.write_text(json.dumps(jobs, ensure_ascii=False), encoding="utf-8")
-        with subprocess.Popen([*command, voice, job_file, output_dir], stdin=subprocess.DEVNULL,
-                              start_new_session=True) as worker:
-            try:
-                status = worker.wait(timeout=VOICE_TIMEOUT)
-            except subprocess.TimeoutExpired as error:
-                try:
-                    os.killpg(worker.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                raise ValueError(f"{voice} voice renderer timed out after {VOICE_TIMEOUT} seconds") from error
-        if status:
-            raise ValueError(f"{voice} voice renderer failed with exit status {status}")
+        try:
+            cancellation.run([*command, voice, job_file, output_dir], timeout=VOICE_TIMEOUT)
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(f"{voice} voice renderer timed out after {VOICE_TIMEOUT} seconds") from error
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"{voice} voice renderer failed with exit status {error.returncode}") from error
         expected = {f"{job['id']}.wav" for job in jobs}
         entries = list(output_dir.iterdir())
         produced = {path.name for path in entries if not path.is_symlink() and path.is_file()}
@@ -203,11 +257,11 @@ def build_cast_audio(turns: list[Turn], cast: dict[str, str], command: list[str]
                              f"(missing: {sorted(missing)}, unexpected: {sorted(unexpected)})")
 
     comment = JUNO_CREDIT if "Juno" in cast.values() else None
-    return assemble_audio(turns, clips, scratch, title, comment)
+    return assemble_audio(turns, clips, scratch, title, comment, cancellation)
 
 
 def assemble_audio(turns: list[Turn], clips: list[list[Path]], scratch: Path, title: str,
-                   comment: str | None) -> Path:
+                   comment: str | None, cancellation: CastCancellation | None = None) -> Path:
     import numpy as np
     from audio import peak_and_clipping, speech_bounds, to_pcm16, trim_gain
 
@@ -228,7 +282,7 @@ def assemble_audio(turns: list[Turn], clips: list[list[Path]], scratch: Path, ti
                 start, end = speech_bounds(signal)
                 if end - start < SAMPLE_RATE / 20:
                     raise ValueError(f"no usable speech in turn {index}, part {part + 1}")
-                audio, _ = trim_gain(shorten_gaps(signal, path, np))
+                audio, _ = trim_gain(shorten_gaps(signal, path, np, cancellation))
                 if not np.isfinite(audio).all() or peak_and_clipping(audio)[1]:
                     raise ValueError(f"invalid audio in turn {index}, part {part + 1}")
                 if part:
@@ -242,8 +296,8 @@ def assemble_audio(turns: list[Turn], clips: list[list[Path]], scratch: Path, ti
     result = scratch / "episode.mp3"
     metadata = ["-metadata", f"comment={comment}"] if comment else []
     ffmpeg("-v", "error", "-i", mixed, "-c:a", "libmp3lame", "-b:a", "96k",
-           "-metadata", f"title={title}", *metadata, result)
-    ffmpeg("-v", "error", "-xerror", "-i", result, "-f", "null", "-")
+           "-metadata", f"title={title}", *metadata, result, cancellation=cancellation)
+    ffmpeg("-v", "error", "-xerror", "-i", result, "-f", "null", "-", cancellation=cancellation)
     return result
 
 
@@ -297,10 +351,14 @@ def main() -> int:
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
             os.environ[name] = "1"
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
-        with TemporaryDirectory(prefix=".podcast-", dir=destination.parent) as directory:
+        cancellation = CastCancellation() if cast else None
+        signals = cancellation.listen() if cancellation else nullcontext()
+        with signals, TemporaryDirectory(prefix=".podcast-", dir=destination.parent) as directory:
             pronunciations = load_pronunciations(args.pronunciations)
             if cast:
-                result = build_cast_audio(turns, cast, command, pronunciations, Path(directory), args.title)
+                result = build_cast_audio(turns, cast, command, pronunciations, Path(directory), args.title,
+                                          cancellation)
+                cancellation.check()
             else:
                 speak = speech_transform(pronunciations)
                 spoken_turns = [Turn(turn.speaker, speak(turn.text)) for turn in turns]
