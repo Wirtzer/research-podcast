@@ -4,10 +4,10 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## How it works
 
-![Animated podcast workflow with three imports, source and audio checkpoints with recovery loops, and a listening review that leads to export or editing](docs/podcast-workflow.gif)
+![Animated podcast workflow with three imports, a failed source audit looping through error identification and script writing before re-audit, audio recovery, and a listening review](docs/podcast-workflow.gif)
 
 1. **Import.** Give the runner a [final paper packet](#run) from a research agent, a [completed newsletter roundup](#newsletter-and-document-episodes) with dated context, or a document.
-2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the first draft against the source.
+2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the draft against the source. If claims are unsupported or misstated, identify the errors, rewrite the script, and check the revised draft before recording.
 3. **Record and check.** The voices run locally. The runner assembles the MP3 and checks its loudness, peaks, and silence before saving a verified episode.
 4. **Listen and decide.** Listen for errors and fact-check changed wording. Export the checked MP3 when it’s ready to share. If the script needs changes, revise a working copy, re-record locally, run the same MP3 checks, and review the revision again.
 
@@ -17,7 +17,7 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 ```mermaid
 flowchart TD
     accTitle: From source material to a two-host podcast
-    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. When the source audit fails, correct the working draft and fact-check the revised claims before recording. When the MP3 fails its checks, fix the audio and re-record before checking it again. After the MP3 passes, the listener reviews it and selects export if ready or edits the script. Edits return to local recording and repeat the audio check and listening review.
+    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. When the source audit fails, identify unsupported or misstated claims, return to writing, and repeat the source audit on the revised draft. Recording follows a passing audit. When the MP3 fails its checks, fix the audio and re-record before checking it again. After the MP3 passes, the listener reviews it and selects export if ready or edits the script. Edits return to local recording and repeat the audio check and listening review.
 
     research(["Research agent<br/>Final paper packet"])
     newsletter(["Newsletter<br/>Roundup and daily context"])
@@ -29,7 +29,7 @@ flowchart TD
     ready{"Ready to share?<br/>Listen for errors and fact-check edits"}
     edit["Edit the script<br/>Revise wording or pronunciation"]
     share(["Export the checked MP3"])
-    held["Correct the draft<br/>Fact-check revised claims"]
+    findings["Identify the errors<br/>Find unsupported or misstated claims"]
     block["Fix the audio<br/>Adjust the local render"]
 
     research --> writer
@@ -37,8 +37,8 @@ flowchart TD
     document --> writer
     writer --> audit
     audit -->|Yes| render
-    audit -->|No| held
-    held -. Corrected script .-> render
+    audit -->|No| findings
+    findings -. Rewrite and re-audit .-> writer
     render --> levels
     levels -->|Yes| ready
     levels -->|No| block
@@ -52,14 +52,14 @@ flowchart TD
     classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
     classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
     class research,newsletter,document source
-    class writer,render,edit,held,block production
+    class writer,render,edit,findings,block production
     class audit,levels gate
     class ready,share output
 ```
 
 </details>
 
-If the source audit fails, take the settled draft into a working copy with `edit`, correct and fact-check the claims, then `rerecord` and review the new revision. If the audio check fails, correct the local rendering issue and retry recording with the saved script. The replacement MP3 must pass the same checks before export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
+The automated runner holds an attempt after a failed source audit and preserves its receipt. To follow the re-audit loop, identify errors against the source and start a new audited writing attempt. For a manual revision, the [`edit` and `rerecord` workflow](#edit-and-re-record-an-episode) relies on the reviewer to fact-check the revised claims. If the audio check fails, correct the local rendering issue and retry recording with the saved script. The replacement MP3 must pass the same checks before export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
 
 ## Run
 
