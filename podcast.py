@@ -192,6 +192,15 @@ def validate_opening(turns, names: dict[str, str]) -> None:
         raise Held("preview what this episode will cover in the third turn")
 
 
+def validate_named_question(turns, names: dict[str, str]) -> None:
+    for turn in turns[3:]:
+        other_name = next(name for role, name in names.items() if role != turn.speaker)
+        address = rf"(?:^|[.!?]\s+)(?:(?:hey|so|okay)[, ]+)?{re.escape(other_name)},\s+[^.!?]+\?"
+        if re.search(address, turn.text, re.I):
+            return
+    raise Held("include a direct question that addresses the other host by their spoken name")
+
+
 def validate_spoken_text(text: str) -> None:
     if PRONUNCIATION_NOTE.search(text):
         raise Held("remove the spoken pronunciation note; arXiv is pronounced by the renderer")
@@ -206,7 +215,9 @@ def validate_dialogue(text: str, names: dict[str, str] | None = None) -> int:
             or any(a.speaker == b.speaker for a, b in zip(turns, turns[1:]))
             or sum(turn.text.count("?") for turn in turns if turn.speaker == "Samantha") < 3):
         raise Held("the script lacks a two-host exchange with interviewer follow-ups")
-    validate_opening(turns, DEFAULT_HOST_NAMES if names is None else names)
+    active_names = DEFAULT_HOST_NAMES if names is None else names
+    validate_opening(turns, active_names)
+    validate_named_question(turns, active_names)
     validate_spoken_text(text)
     words = sum(counts.values())
     if not 1400 <= words <= 3000 or re.search(r"\bpreprint\b", text, re.I):
@@ -337,7 +348,11 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
                         f"Use these display names: {json.dumps(names, ensure_ascii=False)}. "
                         "Each introduction is a short standalone line. Save all topic discussion for turn three, "
                         "where Samantha uses Today or In this episode to preview the specific topics. Then start "
-                        "the discussion with a concrete question or example. "
+                        "the discussion with a concrete question or example. Use the other host's spoken name "
+                        "at a few genuine handoffs, especially when asking for an example. Include at least one "
+                        "direct named question, such as 'Hey Morgan, can you walk us through an example?' "
+                        "using the actual names for this episode. Vary the phrasing and leave routine "
+                        "follow-ups unadorned. "
                         "Alternate 10 or more turns, address follow-up questions, and write 1400–3000 words. "
                         "Use the spelling arXiv. The voices handle pronunciation. Never talk about how arXiv is spoken "
                         "or pronounced. Attribute claims to the paper. Use no tools.")
@@ -415,6 +430,7 @@ def rerecord(config: dict, day_dir: Path, day: str, *, mix=render_episode, inspe
             raise Held("the edited script requires Genie and Samantha as speaker labels")
         names = host_names(config)
         validate_opening(turns, names)
+        validate_named_question(turns, names)
         validate_spoken_text(dialogue)
         rules = pronunciation_snapshot(config)
         revision = revision_id(sha(script), sha(rules))

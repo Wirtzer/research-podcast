@@ -12,7 +12,7 @@ DAY = "2026-01-02"
 SCRIPT = ("Genie: Hi, I'm Genie.\n"
           "Samantha: And I'm Samantha.\n"
           "Genie: Today we will cover the setup, measurements, and limits. I have a result.\n"
-          "Samantha: What did the researchers find?\n")
+          "Samantha: Genie, what did the researchers find?\n")
 GOOD = AudioLevels("speech-levels-v1", -22.0, -1.0, (), (), ())
 QUIET = AudioLevels("speech-levels-v1", -35.0, -19.0, (), (), ("too quiet",))
 

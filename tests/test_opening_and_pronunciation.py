@@ -39,6 +39,16 @@ class OpeningTests(unittest.TestCase):
         with self.assertRaisesRegex(podcast.Held, "third turn"):
             self.validate(shifted)
 
+    def test_named_question_uses_other_hosts_configured_spoken_name(self):
+        names = podcast.host_names({"host_names": {"Genie": "Morgan", "Samantha": "Sam"}})
+        script = SCRIPT.replace("Genie, what", "Hey Morgan, what")
+        turns, _ = parse_script(script)
+        podcast.validate_named_question(turns, names)
+        for invalid in ("Hey Sam, what", "what"):
+            turns, _ = parse_script(script.replace("Hey Morgan, what", invalid))
+            with self.assertRaisesRegex(podcast.Held, "other host"):
+                podcast.validate_named_question(turns, names)
+
     def test_renderer_handles_printed_arxiv_without_narrated_instructions(self):
         transform = speech_transform(load_pronunciations())
         text = "This is an arXiv paper. arXivist is a different string."

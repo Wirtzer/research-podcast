@@ -17,11 +17,13 @@ FAIL = AudioLevels("speech-levels-v1", -38.0, -18.0, (), (), ("too quiet",))
 
 def good_script():
     explanation = "The researchers measured a small effect in a controlled setting and reported uncertainty. "
-    question = "Which conditions were measured and what did the evaluation actually establish? "
+    question = "which conditions were measured and what did the evaluation actually establish? "
     turns = ["Samantha: Hi, I'm Samantha.", "Genie: And I'm Genie."]
     for index in range(5):
-        preview = "Today we will cover the setup, measurements, and limits. " if index == 0 else ""
-        turns.extend([f"Samantha: {preview}{question * 13}", f"Genie: {explanation * 13}"])
+        prefix = "Today we will cover the setup, measurements, and limits. " if index == 0 else ""
+        if index == 1:
+            prefix = "Hey Genie, "
+        turns.extend([f"Samantha: {prefix}{question * 13}", f"Genie: {explanation * 13}"])
     return "\n".join(line.rstrip() for line in turns)
 
 
