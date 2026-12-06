@@ -4,7 +4,7 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## How it works
 
-![Animated podcast workflow with three imports, source and audio checkpoints, and a listening review that leads to export or loops through editing and local recording](docs/podcast-workflow.gif)
+![Animated podcast workflow with three imports, source and audio checkpoints with recovery loops, and a listening review that leads to export or editing](docs/podcast-workflow.gif)
 
 1. **Import.** Give the runner a [final paper packet](#run) from a research agent, a [completed newsletter roundup](#newsletter-and-document-episodes) with dated context, or a document.
 2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the first draft against the source.
@@ -17,7 +17,7 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 ```mermaid
 flowchart TD
     accTitle: From source material to a two-host podcast
-    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. A failed source audit holds the draft. A failed audio check blocks export. After the MP3 passes, the listener reviews it and selects export if ready or edits the script. Edits return to local recording and repeat the audio check and listening review.
+    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. When the source audit fails, correct the working draft and fact-check the revised claims before recording. When the MP3 fails its checks, fix the audio and re-record before checking it again. After the MP3 passes, the listener reviews it and selects export if ready or edits the script. Edits return to local recording and repeat the audio check and listening review.
 
     research(["Research agent<br/>Final paper packet"])
     newsletter(["Newsletter<br/>Roundup and daily context"])
@@ -29,8 +29,8 @@ flowchart TD
     ready{"Ready to share?<br/>Listen for errors and fact-check edits"}
     edit["Edit the script<br/>Revise wording or pronunciation"]
     share(["Export the checked MP3"])
-    held(["Hold the draft"])
-    block(["Block export"])
+    held["Correct the draft<br/>Fact-check revised claims"]
+    block["Fix the audio<br/>Adjust the local render"]
 
     research --> writer
     newsletter --> writer
@@ -38,9 +38,11 @@ flowchart TD
     writer --> audit
     audit -->|Yes| render
     audit -->|No| held
+    held -. Corrected script .-> render
     render --> levels
     levels -->|Yes| ready
     levels -->|No| block
+    block -. Retry locally .-> render
     ready -->|Yes| share
     ready -->|No| edit
     edit -. Re-record locally .-> render
@@ -48,18 +50,16 @@ flowchart TD
     classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
     classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
     classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
-    classDef stop fill:#fee2e2,stroke:#b33a42,color:#511e23
     classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
     class research,newsletter,document source
-    class writer,render,edit production
+    class writer,render,edit,held,block production
     class audit,levels gate
-    class held,block stop
     class ready,share output
 ```
 
 </details>
 
-A source audit failure holds the draft for review. An audio check failure blocks export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
+If the source audit fails, take the settled draft into a working copy with `edit`, correct and fact-check the claims, then `rerecord` and review the new revision. If the audio check fails, correct the local rendering issue and retry recording with the saved script. The replacement MP3 must pass the same checks before export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
 
 ## Run
 
