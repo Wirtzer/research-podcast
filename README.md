@@ -19,6 +19,8 @@ The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for 
 
 Keep the `Genie:` and `Samantha:` script labels as local voice assignments. Set `host_names` in `config.json` to choose spoken display names, for example `{"Genie": "Morgan", "Samantha": "Sam"}`. Start with two short, consecutive introductions, one per host. For example, “Hi, I’m Sam.” followed by “And I’m Morgan.” Use “Today” or “In this episode” to preview the specific topics in the third turn, then start the discussion. The daily writer and the review workflow both check the opening and require a direct question that names the other host. Use names at natural handoffs, especially when asking for an example.
 
+Start the preview with a plain-language problem. Explain what a key system, component, benchmark, dataset, or unfamiliar acronym does or measures before or as you first name it. The daily writer receives this instruction, and its separate audit checks the explanations before recording. Apply the same check by ear when reviewing edited dialogue.
+
 Spell `arXiv` in the transcript. Both voices render it as “archive” without adding a pronunciation announcement. To remember a confirmed correction, choose a local JSON file and set its path in the `pronunciations` field in `config.json`.
 
 ```sh

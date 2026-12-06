@@ -119,6 +119,30 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.writer.call_count, 2)
         self.mix.assert_not_called()
 
+    def test_daily_audit_checks_first_use_explanations_before_render(self):
+        opening = "Today we will cover the setup, measurements, and limits."
+        bare = "Today we will look at RouteSense-X and its results."
+        explained = ("Today we will look at a system that adjusts a robot arm when a tool catches. "
+                     "The authors call it RouteSense-X.")
+        for preview, verdict in [(bare, "HOLD"), (explained, "PASS")]:
+            with self.subTest(verdict=verdict):
+                config = {**self.config, "output_dir": str(self.root / verdict)}
+                self.writer.reset_mock()
+                self.mix.reset_mock()
+                script = good_script().replace(opening, preview, 1)
+                self.writer.side_effect = [(script, "writer-fixture"), (verdict, "audit-fixture")]
+                if verdict == "HOLD":
+                    with self.assertRaisesRegex(podcast.Held, "audit did not pass"):
+                        podcast.produce(config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
+                    self.mix.assert_not_called()
+                else:
+                    podcast.produce(config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
+                    self.mix.assert_called_once()
+                writer_call, audit_call = self.writer.call_args_list
+                self.assertIn("what it is and what it does or measures", writer_call.args[1])
+                self.assertIn("before or as it is first named", audit_call.args[1])
+                self.assertIn(script, audit_call.args[1])
+
     def test_conflicting_run_holds_before_any_provider_call(self):
         day_directory = Path(self.config["output_dir"]) / DAY
         day_directory.mkdir(parents=True)

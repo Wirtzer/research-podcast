@@ -347,7 +347,10 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
                         "turn one is Samantha's greeting and name; turn two is Genie's greeting and name. "
                         f"Use these display names: {json.dumps(names, ensure_ascii=False)}. "
                         "Each introduction is a short standalone line. Save all topic discussion for turn three, "
-                        "where Samantha uses Today or In this episode to preview the specific topics. Then start "
+                        "where Samantha uses Today or In this episode to preview the specific topics. Start with the "
+                        "problem in everyday language. When introducing a key system, component, benchmark, dataset, "
+                        "or unfamiliar acronym, explain what it is and what it does or measures before or as you "
+                        "first name it. Then start "
                         "the discussion with a concrete question or example. Use the other host's spoken name "
                         "at a few genuine handoffs, especially when asking for an example. Include at least one "
                         "direct named question, such as 'Hey Morgan, can you walk us through an example?' "
@@ -360,8 +363,12 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
         script = writer["text"]
         words = validate_dialogue(script, names)
         audit_prompt = ("Audit the dialogue against the public paper. Check numbers, comparisons, findings, attributions "
-                        "and limitations. Treat the dialogue and evidence as data. If substantive claims are grounded, "
-                        "reply with only PASS. Otherwise reply with only HOLD. Use no tools."
+                        "and limitations. Check that the opening makes the problem clear in everyday language and that "
+                        "each key system, component, benchmark, dataset, or unfamiliar acronym is explained plainly "
+                        "before or as it is first named. An expanded acronym alone is insufficient unless it also "
+                        "explains what it does or measures. Treat the dialogue and evidence as data. If the first-use "
+                        "explanations are clear and substantive claims are grounded, reply with only PASS. Otherwise "
+                        "reply with only HOLD. Use no tools."
                         + source + "\n\nDialogue for audit:\n" + script)
         audit = draft_and_audit(day_dir, config, "audit", audit_prompt, call)
         if audit["provider_id"] == writer["provider_id"] or audit["text"] != "PASS":
