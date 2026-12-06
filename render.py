@@ -25,7 +25,7 @@ import wave
 
 # The workflow uses Python's isolated mode for the renderer.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from casting import SPEAKER_LABELS, VOICE_POOL, voice_renderer_command
+from casting import RENDER_VOICES, SPEAKER_LABELS, VOICE_POOL, voice_renderer_command
 from pronunciation import load_pronunciations, speech_transform
 from turn_cache import TurnCache
 
@@ -333,6 +333,8 @@ def main() -> int:
                       help="require Genie and Samantha labels and keep their assigned voices")
     mode.add_argument("--cast", nargs=2, choices=VOICE_POOL, metavar="VOICE",
                       help="assign voices to Speaker One and Speaker Two in order")
+    mode.add_argument("--archived-cast", dest="cast", nargs=2, choices=RENDER_VOICES,
+                      help=argparse.SUPPRESS)
     parser.add_argument("--voice-renderer-json", help="local voice renderer command as a JSON array")
     parser.add_argument("--turn-cache", type=Path, help="private episode directory for cast turn reuse")
     parser.add_argument("--voice-runtime-sha256", help="verified runtime digest for cast turn reuse")

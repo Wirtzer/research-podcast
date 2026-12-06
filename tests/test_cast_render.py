@@ -84,14 +84,14 @@ class CastRenderTests(unittest.TestCase):
     def worker_command(self, mode):
         return [sys.executable, str(self.worker), mode, str(self.trace)]
 
-    def render(self, voices=("Zoey", "Juno"), *options, mode="ok", command=None):
+    def render(self, voices=("Zoey", "Juno"), *options, mode="ok", command=None, cast_flag="--cast"):
         launcher = [sys.executable, "-B", str(ROOT / "render.py")]
         if mode == "timeout":
             launcher = [sys.executable, "-B", "-c",
                         "import render; render.VOICE_TIMEOUT = 0.2; raise SystemExit(render.main())"]
         if command is None:
             command = self.worker_command(mode)
-        return subprocess.run([*launcher, self.script, self.output, "--cast", *voices,
+        return subprocess.run([*launcher, self.script, self.output, cast_flag, *voices,
                                "--voice-renderer-json", json.dumps(command), *options], cwd=ROOT,
                               capture_output=True, text=True, timeout=20)
 
@@ -135,9 +135,18 @@ class CastRenderTests(unittest.TestCase):
                                     + "It’s intact."}]]])
 
     def test_non_juno_cast_does_not_receive_woof_credit(self):
-        result = self.render(("Alba", "Danny"))
+        result = self.render(("Alba", "Easton"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("comment", self.metadata())
+
+    def test_danny_only_renders_through_archived_cast_mode(self):
+        result = self.render(("Alba", "Danny"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.trace.exists())
+
+        result = self.render(("Alba", "Danny"), cast_flag="--archived-cast")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([call[0] for call in self.calls()], ["Alba", "Danny"])
 
     def test_invalid_worker_results_fail_without_publishing(self):
         errors = {"missing": "missing", "symlink": "missing", "extra": "unexpected",

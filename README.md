@@ -16,7 +16,7 @@ A short exchange on why a long-context model can miss an answer in the middle of
 
 ### Daily Briefing · Alba and Juno
 
-An archived December 5, 2024 briefing on New York wind, the closing market, and NASA’s Artemis update. Voice by Underdog Woof (underdog.ai).
+An archived December 5, 2024 briefing on New York wind, the closing market, and NASA’s Artemis update.
 
 [Listen to the Daily Briefing sample](https://wirtzer.github.io/research-podcast/#briefing)
 
@@ -98,13 +98,17 @@ The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for 
 
 ## Cast the two hosts
 
-Choose any two of **Zoey** (Phonon), **Juno** (Woof), **Alba** (Pocket TTS), and **Danny** (Kitten TTS). The names stay with the voices. Speaker One opens and guides the conversation. Speaker Two explains the research. Both introduce themselves, then Speaker One previews the episode. For manual casting, put both assignments in your local config.
+Choose any two of **Zoey**, **Juno**, **Alba**, and **Easton**. The names stay with the voices. Speaker One opens and guides the conversation. Speaker Two explains the research. Both introduce themselves, then Speaker One previews the episode. For manual casting, put both assignments in your local config.
 
 ```json
-{"casting": {"speaker_one": "Zoey", "speaker_two": "Danny"}}
+{"casting": {"speaker_one": "Zoey", "speaker_two": "Easton"}}
 ```
 
 With `"casting": "random"`, the daily workflow draws two distinct voices without replacement and saves the resulting ordered pair with the episode date before writing. Retries and re-records use the saved pair. A different manual cast applies to a new episode; the runner holds a conflicting request for an episode that has already started. New scripts use the labels `Speaker One:` and `Speaker Two:` and speak the assigned display names.
+
+### Voice models and credits
+
+Zoey and Easton use Phonon. Alba uses Pocket TTS. Juno’s credit in the Daily Briefing sample is [Voice by Underdog Woof](https://underdog.ai/).
 
 Point `voice_renderer` to an installed local adapter. The included `local_voices.py` receives the voice name, a JSON array of ordered `{"id": "0001", "text": "..."}` jobs, and a private output directory. It produces a mono PCM16 24 kHz WAV per ID.
 
@@ -119,10 +123,10 @@ Use absolute local paths in `voice-assets.json`. Install these separately from t
 | Entry | Required fields |
 | --- | --- |
 | `ffmpeg` | Executable path |
-| `phonon` | `binary`, pinned English `model_dir`, `voice_catalog` directory, and Zoey `voice_file` |
+| `phonon` | `binary`, pinned English `model_dir`, `voice_catalog` directory with Easton’s `voices/LMDIYE0Oa377Qh6Z.safetensors`, and `voice_file` for Zoey |
 | `woof` | Model environment `python`, compatible Juno speech `profile`, and `model_dir` |
 | `pocket` | CPU `binary`, local 18M English `model_config` with filesystem weights and tokenizer, and Alba `voice_file` |
-| `kitten` | `python` with NumPy and ONNX Runtime, Mini `model`, English `voices`, `vocab`, `espeak` executable, and Kitten's eSpeak `fallback_source` |
+| `kitten` (archived casts) | `python` with NumPy and ONNX Runtime, Mini `model`, English `voices`, `vocab`, `espeak` executable, and Kitten's eSpeak `fallback_source` |
 
 The Pocket configuration uses JSON syntax in a `.yaml` file. The Kitten adapter uses the pinned eSpeak fallback. The adapter sends the text to the installed local engines. Juno's default spoken spelling of `doorknob` is `door knob`.
 

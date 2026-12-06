@@ -69,6 +69,27 @@ class CastingWorkflowTests(unittest.TestCase):
                 for filename in ("writer-intent.json", "writer.json", "audit-intent.json", "audit.json"):
                     self.assertEqual(json.loads((output / DAY / filename).read_text())["cast"], cast)
 
+    def test_new_casts_offer_easton_and_refuse_danny_before_writing(self):
+        self.assertEqual(set(VOICE_POOL), {"Zoey", "Easton", "Alba", "Juno"})
+        with self.assertRaisesRegex(ValueError, "Easton"):
+            self.produce({**self.config, "casting": {"speaker_one": "Zoey", "speaker_two": "Danny"}})
+        self.call.assert_not_called()
+        self.mix.assert_not_called()
+
+    def test_recorded_danny_cast_still_verifies_and_rerecords(self):
+        recorded_cast = {"speaker_one": "Zoey", "speaker_two": "Danny"}
+        self.call.side_effect = [(cast_script("Zoey", "Danny"), "archive-writer"), ("PASS", "archive-audit")]
+        with patch.object(podcast, "sample", return_value=("Zoey", "Danny")):
+            ready = self.produce({**self.config, "casting": "random"})
+        archived_config = {**self.config, "casting": recorded_cast}
+
+        self.assertEqual(podcast.verify(self.day / "ready", DAY)["cast"], recorded_cast)
+        self.assertEqual(self.produce(archived_config), ready)
+        _, source = podcast.edit_script(self.day, DAY)
+        self.assertEqual(source["cast"], recorded_cast)
+        self.assertEqual(self.rerecord(archived_config)["cast"], recorded_cast)
+        self.assertEqual(self.call.call_count, 2)
+
     def test_random_reuses_committed_cast_and_source_audit_after_render_failure(self):
         config = {**self.config, "casting": "random"}
         self.mix.side_effect = RuntimeError("render failed")
@@ -81,7 +102,7 @@ class CastingWorkflowTests(unittest.TestCase):
             ready = self.produce(config)
             self.assertEqual(self.produce(config), ready)
             with self.assertRaisesRegex(podcast.Held, "requested cast differs"):
-                self.produce({**config, "casting": {"speaker_one": "Alba", "speaker_two": "Danny"}})
+                self.produce({**config, "casting": {"speaker_one": "Alba", "speaker_two": "Easton"}})
             pick.assert_called_once_with(VOICE_POOL, 2)
         self.assertEqual(ready["cast"], self.cast)
         self.assertEqual(self.call.call_count, 2)
@@ -115,7 +136,7 @@ class CastingWorkflowTests(unittest.TestCase):
         self.assertEqual(source["source_status"], "audited")
         review.write_text(review.read_text().replace("reported uncertainty", "discussed uncertainty", 1))
         with self.assertRaisesRegex(podcast.Held, "requested cast differs"):
-            self.rerecord({**self.config, "casting": {"speaker_one": "Alba", "speaker_two": "Danny"}})
+            self.rerecord({**self.config, "casting": {"speaker_one": "Alba", "speaker_two": "Easton"}})
         config = {key: value for key, value in self.config.items() if key != "casting"}
         revision = self.rerecord(config)
         self.assertEqual(revision, self.rerecord({**config, "casting": "random"}))

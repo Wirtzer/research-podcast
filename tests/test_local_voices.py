@@ -41,6 +41,48 @@ class JobTests(unittest.TestCase):
 
 
 class EngineTests(unittest.TestCase):
+    def test_phonon_personas_use_distinct_local_embeddings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            catalog = root / "catalog"
+            (catalog / "voices").mkdir(parents=True)
+            model = root / "model"
+            model.mkdir()
+            for name in ("config.json", "model.q8.gguf", "tokenizer.json"):
+                (model / name).touch()
+            (catalog / "voices.jsonl").touch()
+            zoey = root / "zoey.safetensors"
+            zoey.touch()
+            easton = catalog / "voices" / f"{local_voices.EASTON_VOICE_ID}.safetensors"
+            embedding = root / "easton-embedding.safetensors"
+            embedding.touch()
+            easton.symlink_to(embedding)
+            config = root / "assets.json"
+            config.write_text(json.dumps({
+                "ffmpeg": sys.executable,
+                "phonon": {
+                    "binary": sys.executable,
+                    "model_dir": str(model),
+                    "voice_catalog": str(catalog),
+                    "voice_file": str(zoey),
+                },
+            }))
+
+            for name, expected in (("Zoey", zoey), ("Easton", easton)):
+                with self.subTest(voice=name):
+                    assets = local_voices.read_assets(config, "phonon", name)
+                    command = local_voices.engine_command("phonon", assets, "Hi.", root / "clip.wav")
+                    self.assertEqual(command[command.index("--voice") + 1], expected)
+                    paths = local_voices.runtime_asset_paths(config, (name,))
+                    self.assertIn(expected, paths)
+                    self.assertNotIn(easton if name == "Zoey" else zoey, paths)
+
+            both = local_voices.runtime_asset_paths(config, ("Zoey", "Easton"))
+            self.assertTrue({zoey, easton} <= both)
+            easton.unlink()
+            with self.assertRaisesRegex(ValueError, "phonon.voice_file is missing"):
+                local_voices.read_assets(config, "phonon", "Easton")
+
     def test_pocket_uses_absolute_weight_and_tokenizer_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
