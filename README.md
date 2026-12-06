@@ -17,49 +17,37 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 ```mermaid
 flowchart TD
     accTitle: From source material to a two-host podcast
-    accDescr: A research paper, newsletter roundup or document enters the episode runner. The writer drafts dialogue and a separate audit checks it. Local voices record the script. Audio checks gate the MP3. A listener can edit a working copy and re-record it.
+    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. The listener can export a verified episode or edit and re-record it.
 
     research["Research agent<br/>Final paper packet"]
     newsletter["Newsletter<br/>Roundup and daily context"]
     document["Document<br/>Text, Markdown or PDF"]
-    intake["Verify the source<br/>Save the two hosts"]
-    writer["Write two-host dialogue"]
-    audit("Audit against the source")
-    draftHold["Hold the draft for review"]
+    writer["Write the two-host script<br/>Verify the source and choose hosts"]
+    audit("Audit the claims")
     render["Record with local voices<br/>Apply pronunciation rules"]
-    mix["Assemble the MP3"]
-    levels("Check loudness, peaks and silence")
-    audioHold["Stop on audio check failure"]
-    ready["Verified local episode<br/>MP3, transcript and receipt"]
-    listen["Listen and review edits"]
-    edit["Edit a copy of the script"]
-    share(["Export for private sharing"])
+    levels("Check the finished MP3<br/>Loudness, peaks and silence")
+    ready["Verified episode<br/>MP3, transcript and receipt"]
+    edit["Edit and re-record<br/>Review changes and check audio again"]
+    share(["Listen and export"])
 
-    research --> intake
-    newsletter --> intake
-    document --> intake
-    intake --> writer --> audit
-    audit -->|Pass| render
-    audit -->|Hold| draftHold
-    render --> mix --> levels
-    levels -->|Pass| ready
-    levels -->|Flagged| audioHold
-    ready --> listen
-    listen --> share
-    listen --> edit
-    edit -->|Re-record| render
+    research --> writer
+    newsletter --> writer
+    document --> writer
+    writer --> audit -->|Pass| render --> levels -->|Pass| ready
+    ready --> share
+    ready --> edit
 
     classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
     classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
     classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
     class research,newsletter,document source
-    class audit,levels,draftHold,audioHold gate
+    class audit,levels gate
     class ready,share output
 ```
 
 </details>
 
-A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
+A source audit failure holds the draft for review. An audio check failure blocks export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
 
 ## Run
 
