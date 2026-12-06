@@ -4,12 +4,12 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## How it works
 
-![Animated workflow showing the three imports, script writing and audit, local recording, audio checks and export, with editing looping back to local recording](docs/podcast-workflow.gif)
+![Animated podcast workflow with three imports, source and audio checkpoints, and a listening review that leads to export or loops through editing and local recording](docs/podcast-workflow.gif)
 
 1. **Import.** Give the runner a [final paper packet](#run) from a research agent, a [completed newsletter roundup](#newsletter-and-document-episodes) with dated context, or a document.
 2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the first draft against the source.
 3. **Record and check.** The voices run locally. The runner assembles the MP3 and checks its loudness, peaks, and silence before saving a verified episode.
-4. **Listen, edit, and share.** If the script needs changes, edit a working copy. Send it back to the local voices, run the same MP3 checks, and listen to the revision. Fact-check changed wording before exporting.
+4. **Listen and decide.** Listen for errors and fact-check changed wording. Export the checked MP3 when it’s ready to share. If the script needs changes, revise a working copy, re-record locally, run the same MP3 checks, and review the revision again.
 
 <details>
 <summary>View the static workflow</summary>
@@ -17,34 +17,43 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 ```mermaid
 flowchart TD
     accTitle: From source material to a two-host podcast
-    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. The listener can export a verified episode or edit the script. The edit path returns to local recording and repeats the MP3 checks.
+    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. A failed source audit holds the draft. A failed audio check blocks export. After the MP3 passes, the listener reviews it and selects export if ready or edits the script. Edits return to local recording and repeat the audio check and listening review.
 
-    research["Research agent<br/>Final paper packet"]
-    newsletter["Newsletter<br/>Roundup and daily context"]
-    document["Document<br/>Text, Markdown or PDF"]
+    research(["Research agent<br/>Final paper packet"])
+    newsletter(["Newsletter<br/>Roundup and daily context"])
+    document(["Document<br/>Text, Markdown or PDF"])
     writer["Write the two-host script<br/>Verify the source and choose hosts"]
-    audit("Audit the claims")
+    audit{"Source audit passed?"}
     render["Record with local voices<br/>Apply pronunciation rules"]
-    levels("Check the finished MP3<br/>Loudness, peaks and silence")
-    ready["Verified episode<br/>MP3, transcript and receipt"]
-    edit["Edit the script<br/>Fact-check changed wording"]
-    share(["Listen and export"])
+    levels{"MP3 checks passed?<br/>Loudness, peaks and silence"}
+    ready{"Ready to share?<br/>Listen for errors and fact-check edits"}
+    edit["Edit the script<br/>Revise wording or pronunciation"]
+    share(["Export the checked MP3"])
+    held(["Hold the draft"])
+    block(["Block export"])
 
     research --> writer
     newsletter --> writer
     document --> writer
-    writer --> audit -->|Pass| render --> levels -->|Pass| ready
-    ready --> share
-    ready --> edit
+    writer --> audit
+    audit -->|Yes| render
+    audit -->|No| held
+    render --> levels
+    levels -->|Yes| ready
+    levels -->|No| block
+    ready -->|Yes| share
+    ready -->|No| edit
     edit -. Re-record locally .-> render
 
     classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
     classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
     classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
+    classDef stop fill:#fee2e2,stroke:#b33a42,color:#511e23
     classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
     class research,newsletter,document source
     class writer,render,edit production
     class audit,levels gate
+    class held,block stop
     class ready,share output
 ```
 
