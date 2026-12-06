@@ -4,12 +4,12 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 
 ## How it works
 
-![Animated workflow showing the three imports, script writing and audit, local recording, audio checks, editing, and export](docs/podcast-workflow.gif)
+![Animated workflow showing the three imports, script writing and audit, local recording, audio checks and export, with editing looping back to local recording](docs/podcast-workflow.gif)
 
 1. **Import.** Give the runner a [final paper packet](#run) from a research agent, a [completed newsletter roundup](#newsletter-and-document-episodes) with dated context, or a document.
 2. **Write and audit.** The runner verifies the input, saves the host pair, drafts two-host dialogue, and checks the first draft against the source.
 3. **Record and check.** The voices run locally. The runner assembles the MP3 and checks its loudness, peaks, and silence before saving a verified episode.
-4. **Listen, edit, and share.** Edit a working copy and re-record if needed. Listen to the new audio and fact-check changed wording before exporting an edited episode.
+4. **Listen, edit, and share.** If the script needs changes, edit a working copy. Send it back to the local voices, run the same MP3 checks, and listen to the revision. Fact-check changed wording before exporting.
 
 <details>
 <summary>View the static workflow</summary>
@@ -17,7 +17,7 @@ Turn the day's top research paper, your morning newsletter roundup, or a documen
 ```mermaid
 flowchart TD
     accTitle: From source material to a two-host podcast
-    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. The listener can export a verified episode or edit and re-record it.
+    accDescr: Three parallel inputs feed one script-writing step. The episode then goes through a source audit, local recording and audio checks. The listener can export a verified episode or edit the script. The edit path returns to local recording and repeats the MP3 checks.
 
     research["Research agent<br/>Final paper packet"]
     newsletter["Newsletter<br/>Roundup and daily context"]
@@ -27,7 +27,7 @@ flowchart TD
     render["Record with local voices<br/>Apply pronunciation rules"]
     levels("Check the finished MP3<br/>Loudness, peaks and silence")
     ready["Verified episode<br/>MP3, transcript and receipt"]
-    edit["Edit and re-record<br/>Review changes and check audio again"]
+    edit["Edit the script<br/>Fact-check changed wording"]
     share(["Listen and export"])
 
     research --> writer
@@ -36,11 +36,14 @@ flowchart TD
     writer --> audit -->|Pass| render --> levels -->|Pass| ready
     ready --> share
     ready --> edit
+    edit -. Re-record locally .-> render
 
     classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
+    classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
     classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
     classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
     class research,newsletter,document source
+    class writer,render,edit production
     class audit,levels gate
     class ready,share output
 ```
