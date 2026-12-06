@@ -143,7 +143,7 @@ The default profile is `research`. Newsletter and document profiles use the same
 }
 ```
 
-The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The discussion then follows the roundup's topic order.
+The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The hosts summarize the roundup in order, attribute claims, and clarify what happened and why it matters. The audit sends invented skepticism back for revision and preserves uncertainty that appears in the reporting.
 
 Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for an edition-day local forecast. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
 
