@@ -13,6 +13,8 @@ import stat
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
+from market_lead import select_market_lead
+
 
 TEXT_LIMIT = 150_000
 PDF_LIMIT = 20_000_000
@@ -268,6 +270,10 @@ def _context_entry(row, name, day, now, *, legacy):
             raise ValueError("market lead requires summary and source")
         result["lead"] = {"summary": _string(lead["summary"], 400, "market lead summary"),
                           "source": _context_source(lead["source"], "market lead")}
+    elif not legacy and "analysis" in row:
+        lead = select_market_lead(row["analysis"], as_of=timestamp, source=source, validate_source=_context_source)
+        if lead is not None:
+            result["lead"] = lead
     return {**result, "session": session, "session_date": eastern.date().isoformat()}
 
 
