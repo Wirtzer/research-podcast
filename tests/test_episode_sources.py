@@ -200,6 +200,29 @@ class NewsletterSourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "market lead source"):
             self.load()
 
+    def test_market_analysis_selects_a_lead_before_the_context_is_pinned(self):
+        self.write_receipt()
+        self.config["newsletter_context"] = str(self.context)
+        source = "https://example.com/snapshot"
+        at = "2025-12-04T11:22:00-05:00"
+        markets = {"summary": "Stocks fell.", "source": source, "session": "intraday", "as_of": at,
+                   "analysis": {"as_of": at, "benchmark": {"name": "Nasdaq Composite", "move_pct": -1.5},
+                                "movers": [
+                                    {"name": name, "move_pct": move, "sector": "Chip stocks", "source": source}
+                                    for name, move in (("Chip A", -5), ("Chip B", -8), ("Chip C", -2.6))
+                                ] + [{"name": "Separate stock", "move_pct": -10.6, "source": source}]}}
+        write_json(self.context, {"date": DAY, "markets": markets})
+        packet = self.load()
+        lead = packet["context"]["markets"]["lead"]
+        self.assertIn("Chip stocks", lead["summary"])
+        self.assertNotIn("Separate stock", lead["summary"])
+        self.assertEqual(packet["provenance"]["context_sha256"], sha256(self.context.read_bytes()).hexdigest())
+
+        markets["analysis"]["as_of"] = "2025-12-04T09:45:00-05:00"
+        write_json(self.context, {"date": DAY, "markets": markets})
+        with self.assertRaises(ValueError):
+            self.load()
+
     def test_weather_observations_are_unavailable_as_forecasts(self):
         self.write_receipt()
         self.config["newsletter_context"] = str(self.context)
