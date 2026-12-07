@@ -36,6 +36,7 @@ SOURCE_LIMIT = 1_100_000
 SCRIPT_LIMIT = 40_000
 AUDIT_POLICY = "bounded-revisions-v1"
 NEWSLETTER_DIALOGUE_STYLE = "reported-summary-v1"
+NEWSLETTER_EDITORIAL_STYLE = "editorial-summary-v2"
 MAX_AUDIT_REVISIONS = 2
 MAX_AUDIT_FINDINGS_BYTES = 1600
 MAX_AUDIT_FINDINGS_LINES = 6
@@ -702,7 +703,8 @@ def research_prompts(paper: dict, prompt: bytes, names: dict[str, str], cast: di
 
 
 def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
-                    revisions: bool = False, newsletter_summary: bool = True) -> tuple[str, str, str]:
+                    revisions: bool = False,
+                    newsletter_style: str | None = NEWSLETTER_EDITORIAL_STYLE) -> tuple[str, str, str]:
     evidence = {key: packet[key] for key in ("date", "title", "text", "topics")}
     briefing_prefix = daily_briefing_prefix(packet)
     preview = "Start turn three with Today or In this episode and preview the specific topics. "
@@ -774,11 +776,12 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
     interviewer, explainer = SPEAKER_LABELS if cast is not None else ("Samantha", "Genie")
     handoffs = (f"{interviewer} asks at least three questions, including one directly addressing the other host by "
                 "speaking their actual name. ")
-    if briefing_prefix and newsletter_summary:
+    if briefing_prefix and newsletter_style in (NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE):
         handoffs = (
             f"At a natural handoff, {interviewer} asks a direct question using the other host's spoken name. "
             "Clarify what happened, give useful context, or explain what changes for listeners. "
         )
+    if briefing_prefix and newsletter_style == NEWSLETTER_DIALOGUE_STYLE:
         coverage += (
             "Summarize what was reported. Attribute a statement, allegation, or estimate to the named party or "
             "outlet when needed. State specific uncertainties and differing accounts when the evidence includes "
@@ -790,6 +793,35 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "person or outlet reported it. Ask the writer to replace that exchange with attributed reporting "
             "or a question about the facts, context, or impact. Preserve uncertainty stated in the source, "
             "attribute allegations and estimates, and explain material differences between reported accounts. "
+        )
+    if briefing_prefix and newsletter_style == NEWSLETTER_EDITORIAL_STYLE:
+        coverage = (
+            "After the preview, give the local day-ahead forecast, then market direction, then cover every "
+            "topic in checklist order. Give the expected conditions, high, and rain details when supplied. "
+            "Keep the forecast provider in the evidence and speak the forecast plainly. State when context is "
+            "unavailable. For markets, say the direction in natural language such as 'Stocks are down this morning.' "
+            "Say premarket when relevant and date any reported close. Skip routine comments about the market being "
+            "open or the figures being provisional. Include the supplied market lead and the reported cause or "
+            "catalyst when available. If the snapshot supports it, give one or two named examples that explain the "
+            "wider move. Explain in plain language what a fund tracks or what a company does, using supplied facts. "
+            "Summarize what was reported. For an essay, state the essay’s thesis and explain concrete reasoning, "
+            "examples, or advice it offers. For a news story, give the development and the material details "
+            "that explain its impact. Use direct attribution where the story calls for it. Fold material uncertainty "
+            "into the relevant sentence, such as 'The outlet reports the company is exploring the idea.' "
+            "Skip generic verdicts about opinions, credibility, or confirmation and keep moving through the stories. "
+        )
+        audit = (
+            "Audit the dialogue against the newsletter evidence. Require standalone introductions and "
+            f'"{briefing_prefix}" at the start of turn three, then a brief thematic preview, day-ahead weather, '
+            "market direction, and substantive coverage of every topic in order. Verify forecast details and "
+            "hold spoken forecast provider names or issuance times. Check market figures and examples against "
+            "their session. Hold market-open disclaimers and misleading timing. Require an explicit date for a "
+            "reported close. Hold omission of the supplied market lead or its material catalyst. Check that "
+            "essay segments explain the thesis and at least one supporting detail when present. Preserve uncertainty "
+            "stated in the source when it materially changes the facts. Attribute allegations, significant estimates "
+            "and proposed developments accurately. Hold generic caveats, opinion disclaimers, or confirmation "
+            "disclaimers that repeat attribution or add no information. Hold invented skepticism and replace it "
+            "with substantive reporting, reasoning, or a listener-focused question grounded in the evidence. "
         )
     writer = (
         purpose + "Return dialogue only, one physical line per turn. "
@@ -889,14 +921,17 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
         runtime = configured_voice_runtime(config, cast)
         if scope:
             packet, binding = pin_episode_source(day_dir, config, day, scope, previous)
-            newsletter_summary = (packet.get("opening_format") == DAILY_BRIEFING_FORMAT and (
-                previous is None or previous.get("newsletter_dialogue_style") == NEWSLETTER_DIALOGUE_STYLE
-            ))
+            newsletter_style = None
+            if packet.get("opening_format") == DAILY_BRIEFING_FORMAT:
+                newsletter_style = (NEWSLETTER_EDITORIAL_STYLE if previous is None
+                                    else previous.get("newsletter_dialogue_style"))
+                if newsletter_style not in (None, NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE):
+                    raise Held("the episode uses an unknown newsletter dialogue style")
             writer_prompt, audit_prompt, prompt_digest = profile_prompts(
-                packet, names, cast, revisions=revisions, newsletter_summary=newsletter_summary)
+                packet, names, cast, revisions=revisions, newsletter_style=newsletter_style)
             identity = {**binding, "prompt_sha256": prompt_digest}
-            if newsletter_summary:
-                identity["newsletter_dialogue_style"] = NEWSLETTER_DIALOGUE_STYLE
+            if newsletter_style is not None:
+                identity["newsletter_dialogue_style"] = newsletter_style
             paper_metadata = {}
         else:
             packet = load_paper(config, day)

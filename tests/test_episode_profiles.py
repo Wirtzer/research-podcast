@@ -329,6 +329,31 @@ class EpisodeProfileTests(unittest.TestCase):
                          "c3f0f71e941d228971336b166ac0e4d1e1ee46290879e7a2c5bc7df27db7e7ff")
         self.assertEqual((day / "identity.json").read_bytes(), podcast.json_bytes(identity))
 
+    def test_editorial_prompts_require_substance_plain_forecast_and_market_lead(self):
+        packet = briefing_packet()
+        packet["context"]["markets"]["lead"] = {
+            "summary": "Chip shares fell after a broker downgraded Example Memory.", "source": "Market fixture"}
+        writer, audit, _ = podcast.profile_prompts(packet, podcast.DEFAULT_HOST_NAMES, None, revisions=True)
+        for prompt in (writer, audit):
+            self.assertIn("Example Memory", prompt)
+        self.assertIn("the essay’s thesis", writer)
+        self.assertIn("Keep the forecast provider in the evidence", writer)
+        self.assertIn("Stocks are down this morning", writer)
+        self.assertIn("Include the supplied market lead", writer)
+        self.assertIn("Hold generic caveats", audit)
+        self.assertIn("Hold omission of the supplied market lead", audit)
+        self.assertNotIn("Attribute the weather and market figures to their sources", writer)
+        self.assertNotIn("Give the exact clock minute", writer)
+
+    def test_first_summary_style_keeps_original_prompt_fingerprints(self):
+        writer, audit, digest = podcast.profile_prompts(
+            briefing_packet(), podcast.DEFAULT_HOST_NAMES, None, revisions=True,
+            newsletter_style=podcast.NEWSLETTER_DIALOGUE_STYLE,
+        )
+        self.assertEqual(digest, "4cc775ab64b1acd95d156887a9bc3710379ad79b325d47f8ef243e6cb270b897")
+        self.assertEqual(podcast.sha(writer.encode()), "ca0a8ccfa4823e2943dc50808c2dfe178063a7afdea5ab2f01d845ad2118bb73")
+        self.assertEqual(podcast.sha(audit.encode()), "01ea75050a8b3bd47b900c63d29aff7a63a93c724321d23b59d4678014439c79")
+
     def test_new_newsletter_opening_is_required_for_produce_and_rerecord(self):
         prefix = "It's Friday, January second. And this is your Daily Briefing."
         preview = "How are U.S. commuters adapting to longer trips?"
@@ -383,14 +408,13 @@ class EpisodeProfileTests(unittest.TestCase):
                     self.assertIn(prefix, prompt)
                     self.assertIn("thematic preview", prompt)
                     self.assertIn("day-ahead", prompt)
-                    self.assertIn("standout move", prompt)
                     self.assertIn('"session": "intraday"', prompt)
                     self.assertIn('"as_of": "2026-01-02T05:30:00-08:00"', prompt)
                     self.assertIn("Example Chip Fund tracks chip stocks", prompt)
                     self.assertNotIn("private producer receipt", prompt)
                 self.assertIn("one or two named examples", writer)
                 self.assertIn("what a fund tracks", writer)
-                self.assertIn("named examples and descriptions match the snapshot", audit)
+                self.assertIn("market figures and examples against their session", audit)
                 path, _ = podcast.edit_script(day, DAY)
                 path.write_text(draft.replace("Daily Briefing", "Weekly Briefing"), encoding="utf-8")
                 with self.assertRaisesRegex(podcast.Held, "Daily Briefing"):

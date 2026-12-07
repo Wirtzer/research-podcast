@@ -214,18 +214,23 @@ def _editorial_text(raw, day, topics):
     return title, "\n".join(kept).strip()
 
 
+def _context_source(value, name):
+    source = _string(value, 250, f"{name} source")
+    parsed_source = urlsplit(source)
+    if (parsed_source.scheme or "/" in source or "\\" in source) and (
+        parsed_source.scheme != "https" or not parsed_source.hostname or parsed_source.username is not None
+    ):
+        raise ValueError(f"{name} source must be a provider name or an HTTPS URL")
+    return source
+
+
 def _context_entry(row, name, day, now, *, legacy):
     if row is None:
         return {"status": "unavailable"}
     if not isinstance(row, dict):
         raise ValueError(f"invalid newsletter {name} entry")
     summary = _string(row.get("summary"), 700, f"{name} summary")
-    source = _string(row.get("source"), 250, f"{name} source")
-    parsed_source = urlsplit(source)
-    if (parsed_source.scheme or "/" in source or "\\" in source) and (
-        parsed_source.scheme != "https" or not parsed_source.hostname or parsed_source.username is not None
-    ):
-        raise ValueError(f"{name} source must be a provider name or an HTTPS URL")
+    source = _context_source(row.get("source"), name)
     timestamp = _string(row.get("as_of"), 40, f"{name} observation timestamp")
     if not OBSERVATION_TIME.fullmatch(timestamp):
         raise ValueError(f"{name} observation timestamp must include its timezone")
@@ -257,6 +262,12 @@ def _context_entry(row, name, day, now, *, legacy):
         raise ValueError("markets require a reported_close, premarket, or intraday session")
     if not valid or eastern.weekday() >= 5:
         raise ValueError("markets observation does not match the stated session and edition date")
+    if not legacy and "lead" in row:
+        lead = row["lead"]
+        if not isinstance(lead, dict) or lead.keys() != {"summary", "source"}:
+            raise ValueError("market lead requires summary and source")
+        result["lead"] = {"summary": _string(lead["summary"], 400, "market lead summary"),
+                          "source": _context_source(lead["source"], "market lead")}
     return {**result, "session": session, "session_date": eastern.date().isoformat()}
 
 
