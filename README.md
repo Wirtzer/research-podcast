@@ -143,7 +143,7 @@ The default profile is `research`. Newsletter and document profiles use the same
 }
 ```
 
-The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The hosts summarize the roundup in order, attribute claims, and clarify what happened and why it matters. The audit sends invented skepticism back for revision and preserves uncertainty that appears in the reporting.
+The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The hosts summarize the roundup in order and explain each essay’s argument with supporting details. The audit sends generic caveats and invented skepticism back for revision. Significant allegations, proposals, and uncertainty stay attributed in the relevant sentence.
 
 Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for an edition-day local forecast. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
 
@@ -160,12 +160,16 @@ Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind:
     "summary": "The broad-market index rose 0.4 percent in morning trading.",
     "as_of": "2026-01-02T11:02:00-05:00",
     "source": "Your market data feed",
-    "session": "intraday"
+    "session": "intraday",
+    "lead": {
+      "summary": "A technology rally led the move after a chipmaker raised its outlook.",
+      "source": "Your market news source"
+    }
   }
 }
 ```
 
-Use `markets.session: "intraday"` for verified US cash-market figures from 9:30 a.m. to before 4 p.m. Eastern on the edition date. Use `"premarket"` from 4 a.m. to before 9:30 a.m. Eastern, or `"reported_close"` with the actual timestamp of a verified closing session. Check the data provider's trading date and early closes when preparing the snapshot. For a standout move, the market summary can include one or two verified company or fund names and a short explanation of what each does or tracks. The writer uses the session to qualify market direction and dates any close it cites. The snapshot retains both provider timestamps. Editions started under the original newsletter format continue to use their saved opening and evidence.
+Use `markets.session: "intraday"` for verified US cash-market figures from 9:30 a.m. to before 4 p.m. Eastern on the edition date. Use `"premarket"` from 4 a.m. to before 9:30 a.m. Eastern, or `"reported_close"` with the actual timestamp of a verified closing session. Check the data provider's trading date and early closes when preparing the snapshot. Check the sector driving the wider move and any reported catalyst before freezing the snapshot. Put the most important verified development for that session in `markets.lead`, if available. Include its source and enough context to explain the move. The writer covers this lead alongside overall direction, and the audit holds scripts that omit it. A lead is optional for quiet sessions. The hosts speak the forecast plainly and use natural phrases for market timing, with an explicit date for a reported close. The snapshot retains provider sources and timestamps. Started editions retain their saved writer and audit prompts.
 
 ```json
 {

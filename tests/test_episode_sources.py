@@ -184,6 +184,22 @@ class NewsletterSourceTests(unittest.TestCase):
         self.assertEqual(packet["context"]["markets"]["session"], "premarket")
         self.assertEqual(packet["context"]["weather"], {"status": "unavailable"})
 
+    def test_market_lead_is_bound_to_context_and_rejects_invalid_source(self):
+        self.write_receipt()
+        self.config["newsletter_context"] = str(self.context)
+        lead = {"summary": "Chip shares fell after a broker downgraded Example Memory.",
+                "source": "https://example.com/chip-shares"}
+        markets = {"summary": "Stocks fell.", "source": "Fixture market feed", "session": "intraday",
+                   "as_of": "2025-12-04T11:22:00-05:00", "lead": lead}
+        write_json(self.context, {"date": DAY, "markets": markets})
+        packet = self.load()
+        self.assertEqual(packet["context"]["markets"]["lead"], lead)
+        self.assertEqual(packet["provenance"]["context_sha256"], sha256(self.context.read_bytes()).hexdigest())
+        markets["lead"] = {**lead, "source": "/private/no"}
+        write_json(self.context, {"date": DAY, "markets": markets})
+        with self.assertRaisesRegex(ValueError, "market lead source"):
+            self.load()
+
     def test_weather_observations_are_unavailable_as_forecasts(self):
         self.write_receipt()
         self.config["newsletter_context"] = str(self.context)
