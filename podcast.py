@@ -37,6 +37,7 @@ SCRIPT_LIMIT = 40_000
 AUDIT_POLICY = "bounded-revisions-v1"
 NEWSLETTER_DIALOGUE_STYLE = "reported-summary-v1"
 NEWSLETTER_EDITORIAL_STYLE = "editorial-summary-v2"
+NEWSLETTER_EXCHANGE_STYLE = "editorial-summary-v3"
 MAX_AUDIT_REVISIONS = 2
 MAX_AUDIT_FINDINGS_BYTES = 1600
 MAX_AUDIT_FINDINGS_LINES = 6
@@ -704,7 +705,7 @@ def research_prompts(paper: dict, prompt: bytes, names: dict[str, str], cast: di
 
 def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
                     revisions: bool = False,
-                    newsletter_style: str | None = NEWSLETTER_EDITORIAL_STYLE) -> tuple[str, str, str]:
+                    newsletter_style: str | None = NEWSLETTER_EXCHANGE_STYLE) -> tuple[str, str, str]:
     evidence = {key: packet[key] for key in ("date", "title", "text", "topics")}
     briefing_prefix = daily_briefing_prefix(packet)
     preview = "Start turn three with Today or In this episode and preview the specific topics. "
@@ -774,9 +775,12 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "a mistaken publication date. "
         )
     interviewer, explainer = SPEAKER_LABELS if cast is not None else ("Samantha", "Genie")
+    turn_rules = "Alternate 10 or more turns and write 400–3000 words. "
     handoffs = (f"{interviewer} asks at least three questions, including one directly addressing the other host by "
                 "speaking their actual name. ")
-    if briefing_prefix and newsletter_style in (NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE):
+    if briefing_prefix and newsletter_style in (
+        NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE
+    ):
         handoffs = (
             f"At a natural handoff, {interviewer} asks a direct question using the other host's spoken name. "
             "Clarify what happened, give useful context, or explain what changes for listeners. "
@@ -794,7 +798,7 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "or a question about the facts, context, or impact. Preserve uncertainty stated in the source, "
             "attribute allegations and estimates, and explain material differences between reported accounts. "
         )
-    if briefing_prefix and newsletter_style == NEWSLETTER_EDITORIAL_STYLE:
+    if briefing_prefix and newsletter_style in (NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE):
         coverage = (
             "After the preview, give the local day-ahead forecast, then market direction, then cover every "
             "topic in checklist order. Give the expected conditions, high, and rain details when supplied. "
@@ -823,12 +827,20 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "disclaimers that repeat attribution or add no information. Hold invented skepticism and replace it "
             "with substantive reporting, reasoning, or a listener-focused question grounded in the evidence. "
         )
+    if briefing_prefix and newsletter_style == NEWSLETTER_EXCHANGE_STYLE:
+        turn_rules = (
+            "Use at least 10 turns and alternate on every turn. Each line after the first uses the opposite "
+            "speaker label from the line before it. Write 400–3000 words. "
+        )
+        handoffs = f"Give {interviewer} at least three questions across the episode. " + handoffs
+        audit += (f"Require the speakers to alternate on every turn and {interviewer} to ask at least three questions, "
+                  "including one that addresses the other host by name. ")
     writer = (
         purpose + "Return dialogue only, one physical line per turn. "
         f"Use exactly the labels {interviewer} and {explainer}. Use these display names: "
         f"{json.dumps(names, ensure_ascii=False)}. Open with short, standalone named introductions from "
         f"{interviewer} and then {explainer}. " + preview +
-        "Alternate 10 or more turns and write 400–3000 words. "
+        turn_rules
         + handoffs + "Explain unfamiliar terms when they first appear. "
         + coverage + "Ground substantive claims in the supplied evidence. Use no tools."
     )
@@ -923,9 +935,11 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
             packet, binding = pin_episode_source(day_dir, config, day, scope, previous)
             newsletter_style = None
             if packet.get("opening_format") == DAILY_BRIEFING_FORMAT:
-                newsletter_style = (NEWSLETTER_EDITORIAL_STYLE if previous is None
+                newsletter_style = (NEWSLETTER_EXCHANGE_STYLE if previous is None
                                     else previous.get("newsletter_dialogue_style"))
-                if newsletter_style not in (None, NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE):
+                if newsletter_style not in (
+                    None, NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE
+                ):
                     raise Held("the episode uses an unknown newsletter dialogue style")
             writer_prompt, audit_prompt, prompt_digest = profile_prompts(
                 packet, names, cast, revisions=revisions, newsletter_style=newsletter_style)

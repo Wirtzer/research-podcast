@@ -345,6 +345,37 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertNotIn("Attribute the weather and market figures to their sources", writer)
         self.assertNotIn("Give the exact clock minute", writer)
 
+    def test_new_editorial_prompt_matches_the_dialogue_gate(self):
+        config = {**self.config, "profile": "newsletter"}
+        packet = briefing_packet()
+        script = short_script().replace(
+            "Today we'll cover the process and its supporting examples.",
+            "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters.",
+        )
+
+        def provider(_config, prompt, _nonce):
+            self.assertIn("alternate on every turn", prompt)
+            self.assertIn("at least three questions", prompt)
+            if prompt.startswith("Audit the dialogue"):
+                self.assertTrue(prompt.endswith(script))
+                return "PASS", "audit"
+            return script, "writer"
+
+        self.call.side_effect = provider
+        with patch.object(episode_sources, "load_source", return_value=packet):
+            receipt = self.run_episode(config)
+        self.assertEqual(receipt["newsletter_dialogue_style"], "editorial-summary-v3")
+        self.assertEqual(receipt["audit_id"], "audit")
+
+    def test_prior_editorial_style_keeps_original_prompt_fingerprints(self):
+        writer, audit, digest = podcast.profile_prompts(
+            briefing_packet(), podcast.DEFAULT_HOST_NAMES, None, revisions=True,
+            newsletter_style="editorial-summary-v2",
+        )
+        self.assertEqual(digest, "224105db3089b024db88c65ce647d02cb9b07f255a181b2ad577d0439e868cef")
+        self.assertEqual(podcast.sha(writer.encode()), "051ec00121d4cfceb32daa6421c87ab3af837a98cf053643cd48e19f562a2a14")
+        self.assertEqual(podcast.sha(audit.encode()), "2ac66a88c5c7c8bcf1ea3f1e2794283c66070ba383b0a4dc5e138190b7afc866")
+
     def test_first_summary_style_keeps_original_prompt_fingerprints(self):
         writer, audit, digest = podcast.profile_prompts(
             briefing_packet(), podcast.DEFAULT_HOST_NAMES, None, revisions=True,
