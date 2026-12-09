@@ -6,7 +6,14 @@ Use a LaunchAgent or a dedicated service account with read access to finalized p
 python3 launchd/make-jobs.py /path/to/python /path/to/config.json /path/to/job-definitions
 ```
 
-The generator writes two definitions and leaves the scheduler untouched. Use `--launcher /path/to/owner-wrapper` if model paths and credentials need to be loaded before execution. That wrapper receives the complete command as arguments and should end with `exec "$@"`. Keep its secrets outside the repository and the generated plists.
+The generator writes two definitions and leaves the scheduler untouched. For a Daily Briefing, add the weather and markets refresh and the private feed:
+
+```sh
+python3 launchd/make-jobs.py /path/to/python /path/to/newsletter-config.json /path/to/job-definitions \
+  --context /path/to/context.json --feed /path/to/feed.json
+```
+
+`--context` adds a job two minutes before each run that writes `live_context.py` output to the config's `newsletter_context` path. `--feed` adds a publish job after each run and the check, plus a feed server that launchd keeps running. Load the feed server with the other jobs, then set up [Tailscale Serve](../README.md#deliver-to-your-phone-with-a-private-feed). Use `--launcher /path/to/owner-wrapper` if model paths and credentials need to be loaded before execution. That wrapper receives the complete command as arguments and should end with `exec "$@"`. Keep its secrets outside the repository and the generated plists.
 
 - Set `ProgramArguments` to the installed Python, the absolute path to `podcast.py`, `run`, and the absolute configuration path. Schedule an initial and a bounded late-input attempt after the source's release deadline. For a Pacific Time system with a source deadline of 08:00, 08:35 and 09:05 are examples. Use matching system and packet time zones.
 - Separately schedule `podcast.py check CONFIG` after both attempts can finish. Alert using your existing supervisor when it exits nonzero or its observation is missing. It checks the date and verifies the script and MP3 hashes. The command's return code alone cannot detect that the checker itself never ran.
