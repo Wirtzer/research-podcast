@@ -94,7 +94,7 @@ python3 podcast.py run config.json
 python3 podcast.py check config.json
 ```
 
-The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The episode's numbered `audit-attempts` directories keep private request fingerprints, revised drafts, and audit findings. An audio retry reuses the approved script and audit. Keep the intent and receipt files when investigating failures.
+The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The episode's numbered `audit-attempts` directories keep private request fingerprints, revised drafts, and audit findings. An audio retry reuses the approved script and audit. Keep the intent and receipt files when investigating failures. Each hold appends its reason to `holds.jsonl` in that date's directory.
 
 ## Cast the two hosts
 

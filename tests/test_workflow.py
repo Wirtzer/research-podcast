@@ -151,6 +151,89 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.run_episode(), result)
         self.assertEqual(self.writer.call_count, 4)
 
+    def test_long_but_well_formed_audit_findings_still_reach_the_rewrite(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        lines = [f"Passage {index} {'quoted context ' * 22}| The source gives no such result {index} | "
+                 f"Describe the measured effect {'with care ' * 12}qualitatively" for index in range(5)]
+        findings = "\n".join(lines)
+        self.assertGreater(len(findings.encode()), podcast.MAX_AUDIT_FINDINGS_BYTES)
+        self.writer.side_effect = [
+            (original, "writer-original"), (f"HOLD\n{findings}", "audit-original"),
+            (good_script(), "writer-revised"), ("PASS", "audit-revised"),
+        ]
+
+        result = self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 4)
+        rewrite_prompt = self.writer.call_args_list[2].args[1]
+        for line in lines:
+            self.assertIn(line, rewrite_prompt)
+        self.assertEqual(result["audit_id"], "audit-revised")
+        self.mix.assert_called_once()
+
+    def test_runaway_audit_findings_hold_with_a_specific_reason(self):
+        finding = f"Passage {'x' * podcast.AUDIT_FINDINGS_CEILING_BYTES} | The source gives no such result | Describe it qualitatively"
+        self.writer.side_effect = [(good_script(), "writer-original"), (f"HOLD\n{finding}", "audit-original")]
+
+        with self.assertRaisesRegex(podcast.Held, "too long"):
+            self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 2)
+        self.mix.assert_not_called()
+
+    def test_each_hold_reason_is_appended_to_the_episode_record(self):
+        self.writer.side_effect = [(good_script(), "writer-original"), ("HOLD", "audit-original")]
+        for _ in range(2):
+            with self.assertRaises(podcast.Held) as raised:
+                self.run_episode()
+
+        record = Path(self.config["output_dir"]) / DAY / "holds.jsonl"
+        reasons = [json.loads(line)["reason"] for line in record.read_text().splitlines()]
+        self.assertEqual(reasons, [str(raised.exception)] * 2)
+        self.assertEqual(record.stat().st_mode & 0o777, 0o600)
+
+    def test_an_unwritable_hold_record_keeps_the_original_hold(self):
+        self.writer.side_effect = [(good_script(), "writer-original"), ("HOLD", "audit-original")]
+        day_dir = Path(self.config["output_dir"]) / DAY
+        day_dir.mkdir(parents=True)
+        (day_dir / "holds.jsonl").symlink_to(self.root / "elsewhere")
+
+        with self.assertRaisesRegex(podcast.Held, "supplied no revision findings") as raised:
+            self.run_episode()
+
+        self.assertIn("hold record was not written", raised.exception.__notes__[0])
+        self.assertFalse((self.root / "elsewhere").exists())
+
+    def test_later_rounds_carry_every_earlier_finding_to_writer_and_audit(self):
+        first = "Threefold improvement | The source gives no such result | Describe the effect qualitatively"
+        second = "Weather segment | The forecast provider is named aloud | Speak the forecast without the provider"
+        drafts = [good_script().replace("a small effect", f"a {size} improvement", 1)
+                  for size in ("threefold", "twofold")]
+        self.writer.side_effect = [
+            (drafts[0], "writer-1"), (f"HOLD\n{first}", "audit-1"),
+            (drafts[1], "writer-2"), (f"HOLD\n{second}", "audit-2"),
+            (good_script(), "writer-3"), ("PASS", "audit-3"),
+        ]
+
+        result = self.run_episode()
+
+        prompts = [call.args[1] for call in self.writer.call_args_list]
+        self.assertNotIn("Earlier audit rounds", prompts[1])
+        self.assertIn(first, prompts[3])
+        self.assertIn("Earlier audit rounds", prompts[3])
+        self.assertIn(first, prompts[4])
+        self.assertIn(second, prompts[4])
+        self.assertIn(first, prompts[5])
+        self.assertIn(second, prompts[5])
+        self.assertTrue(prompts[5].endswith(good_script()))
+        self.assertEqual(result["audit_attempt"], 2)
+        self.mix.assert_called_once()
+        day_dir = Path(self.config["output_dir"]) / DAY
+        self.assertEqual(podcast.recorded_audit_findings(day_dir, 2), [first, second])
+        final_audit = json.loads((day_dir / "audit-attempts" / "2" / "audit.json").read_text())
+        rebuilt = podcast.follow_up_audit_request(prompts[1].removesuffix(drafts[0]), [first, second])
+        self.assertEqual(final_audit["request_sha256"], podcast.sha((rebuilt + good_script()).encode()))
+
     def test_render_retry_reuses_the_approved_rewrite_and_audit(self):
         original = good_script().replace("a small effect", "a threefold improvement", 1)
         self.writer.side_effect = [
