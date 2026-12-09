@@ -198,7 +198,9 @@ def byte_range(header, size):
     if not header:
         return None
     match = RANGE.fullmatch(header.strip())
-    if not match or (not match[1] and not match[2]):
+    if not match:
+        return None
+    if not match[1] and not match[2]:
         return False
     if match[1]:
         start = int(match[1])
@@ -273,7 +275,13 @@ def main():
         server.serve_forever()
         return 0
     os.umask(0o077)
-    podcast_config = json.loads(config["podcast_config"].read_bytes())
+    try:
+        podcast_config = json.loads(config["podcast_config"].read_bytes())
+        podcast.episode_scope(podcast_config)
+        Path(podcast_config["output_dir"])
+    except (OSError, ValueError, KeyError, TypeError, podcast.Held) as error:
+        print(f"podcast_config: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
     now = datetime.now(config["timezone"])
     episodes = verified_episodes(podcast_config, now.date(), config["keep_days"], config["timezone"],
                                  config["description"])

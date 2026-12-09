@@ -434,10 +434,13 @@ See [macOS scheduling](launchd/README.md). One command writes the daily jobs, an
 
    ```sh
    python3 feed.py publish feed.json
+   ```
+
+   ```sh
    python3 feed.py serve feed.json
    ```
 
-   The server listens on `127.0.0.1` only. It serves `feed.xml` and the episode files, with byte ranges for podcast apps, and nothing else.
+   `serve` keeps running in the foreground; the scheduler below runs it for you. The server listens on `127.0.0.1` only. It serves `feed.xml` and the episode files, with byte ranges for podcast apps, and nothing else.
 3. Put it on a private address. With [Tailscale Serve](https://tailscale.com/kb/1312/serve), only devices signed in to your tailnet can reach it:
 
    ```sh

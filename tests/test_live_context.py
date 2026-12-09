@@ -2,6 +2,10 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 import http.client
 import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import time as clock
 import unittest
 from zoneinfo import ZoneInfo
@@ -210,6 +214,29 @@ class FetchAndCollectTests(unittest.TestCase):
         row["analysis"]["movers"] *= 8
         result = live_context.fit({"date": "2026-12-09", "markets": row})
         self.assertLessEqual(len(json.dumps(result).encode()), live_context.OUTPUT_LIMIT)
+
+    def test_a_failed_later_run_keeps_the_parts_fetched_earlier_today(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "today.json"
+            path.write_text(json.dumps({"date": "2026-12-09", "weather": {"summary": "w"}, "markets": {"summary": "m"}}))
+            kept = live_context.keep_earlier({"date": "2026-12-09", "markets": {"summary": "new"}, "notes": ["x"]}, path)
+            self.assertEqual((kept["weather"], kept["markets"]), ({"summary": "w"}, {"summary": "new"}))
+            self.assertIn("kept the earlier weather", kept["notes"])
+            self.assertNotIn("weather", live_context.keep_earlier({"date": "2026-12-10"}, path))
+
+    def test_command_line_mistakes_exit_with_a_message_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            good = root / "good.json"
+            good.write_text('{"user_agent": "x", "markets": false}')
+            bad = root / "bad.json"
+            bad.write_text('{"user_agent": "x", "weather": "Seattle"}')
+            script = Path(live_context.__file__)
+            for argv, code in (([bad, root / "o.json"], 2), ([good, root / "o.json", "--date", "2026-13-40"], 2),
+                               ([good, root / "missing" / "o.json"], 1), ([good, root / "o.json"], 0)):
+                run = subprocess.run([sys.executable, script, *map(str, argv)], capture_output=True, text=True)
+                self.assertEqual(run.returncode, code, run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
 
     def test_config_rejects_typos_and_missing_contact(self):
         for raw in (b'{}', b'{"user_agent": "x", "wether": {}}', b'{"user_agent": "x", "weather": {"place": "A"}}',

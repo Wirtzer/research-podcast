@@ -917,7 +917,7 @@ def produce(config: dict, day: str, *, call=writer_call, mix=render_episode, ins
     except Held as error:
         try:
             record_hold(episode_directory(config, day), error)
-        except OSError as failure:
+        except (OSError, Held) as failure:
             error.add_note(f"the hold record was not written: {failure}")
         raise
 

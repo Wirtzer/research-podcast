@@ -3,6 +3,8 @@ import hashlib
 import http.client
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -102,6 +104,24 @@ class PublishTests(unittest.TestCase):
                 feed.load_config(json.dumps(raw).encode())
 
 
+class CommandTests(unittest.TestCase):
+    def test_bad_podcast_config_exits_with_a_message_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for podcast_config in (None, {"profile": "newsletter"}, {"profile": "weekly", "output_dir": "/x"}):
+                target = root / "podcast.json"
+                if podcast_config is not None:
+                    target.write_text(json.dumps(podcast_config))
+                config = root / "feed.json"
+                config.write_text(json.dumps({"podcast_config": str(target), "feed_dir": str(root / "feed"),
+                                              "base_url": BASE}))
+                run = subprocess.run([sys.executable, feed.__file__, "publish", str(config)],
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("podcast_config:", run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+
+
 class ServerTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -137,6 +157,8 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(response.getheader("Content-Range"), f"bytes 100-199/{len(self.audio)}")
         self.assertEqual(self.get("/episodes/2026-12-10.mp3", {"Range": "bytes=-10"})[1], self.audio[-10:])
         self.assertEqual(self.get("/episodes/2026-12-10.mp3", {"Range": f"bytes={len(self.audio)}-"})[0].status, 416)
+        for header in ("bytes=0-1,5-6", "items=0-5"):
+            self.assertEqual(self.get("/episodes/2026-12-10.mp3", {"Range": header})[0].status, 200, header)
         response, body = self.get("/episodes/2026-12-10.mp3", method="HEAD")
         self.assertEqual((response.status, body, response.getheader("Content-Length")), (200, b"", str(len(self.audio))))
 

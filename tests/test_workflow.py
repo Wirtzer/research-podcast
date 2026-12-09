@@ -51,6 +51,12 @@ class WorkflowTests(unittest.TestCase):
     def run_episode(self):
         return podcast.produce(self.config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
 
+    def test_hold_before_an_episode_directory_exists_keeps_its_own_reason(self):
+        config = {**self.config, "profile": "document", "episode_id": "Not A Slug"}
+        with self.assertRaisesRegex(podcast.Held, "episode_id") as caught:
+            podcast.produce(config, DAY, call=self.writer, mix=self.mix, inspect=lambda _: PASS)
+        self.assertTrue(any("hold record was not written" in note for note in caught.exception.__notes__))
+
     def test_ready_bundle_is_idempotent_and_checksums_are_verified(self):
         result = self.run_episode()
         self.assertEqual(self.run_episode(), result)

@@ -337,7 +337,7 @@ def load_config(raw):
         raise ValueError("set user_agent to an app name and contact, as the NWS asks")
     weather = config.get("weather")
     if weather is not None:
-        if (not isinstance(weather.get("place"), str) or not weather["place"].strip()
+        if (not isinstance(weather, dict) or not isinstance(weather.get("place"), str) or not weather["place"].strip()
                 or not all(type(weather.get(axis)) in (int, float) for axis in ("latitude", "longitude"))):
             raise ValueError("weather needs place, latitude and longitude")
     markets = config.get("markets", True)
@@ -385,12 +385,32 @@ def collect(config, day, now, *, fetch_quote=None, fetch_weather=fetch_forecast,
     return fit(result)
 
 
+def encode(result):
+    return json.dumps(result, indent=1).encode()
+
+
 def fit(result):
     """Keep the file under the engine's 16 KB read limit by dropping the smallest movers first."""
     movers = (result.get("markets") or {}).get("analysis", {}).get("movers")
-    while len(json.dumps(result).encode()) > OUTPUT_LIMIT and movers:
+    while len(encode(result)) > OUTPUT_LIMIT and movers:
         movers.remove(min(movers, key=lambda row: abs(row["move_pct"])))
     return result
+
+
+def keep_earlier(result, path):
+    """Keep a part fetched earlier today when this run could not fetch it again."""
+    try:
+        earlier = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return result
+    if not isinstance(earlier, dict) or earlier.get("date") != result["date"]:
+        return result
+    kept = {part: earlier[part] for part in ("weather", "markets")
+            if part not in result and isinstance(earlier.get(part), dict)}
+    if not kept:
+        return result
+    notes = result.get("notes", []) + [f"kept the earlier {part}" for part in kept]
+    return fit({**result, **kept, "notes": notes})
 
 
 def atomic_write(path, data):
@@ -410,13 +430,17 @@ def main():
     args = parser.parse_args()
     try:
         config = load_config(args.config.read_bytes())
-    except (OSError, ValueError, KeyError) as error:
+        now = datetime.now(config["timezone"])
+        day = date.fromisoformat(args.date) if args.date else now.date()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"config: {error}", file=sys.stderr)
         return 2
-    now = datetime.now(config["timezone"])
-    day = date.fromisoformat(args.date) if args.date else now.date()
-    result = collect(config, day, now)
-    atomic_write(args.output, json.dumps(result, indent=1).encode())
+    result = keep_earlier(collect(config, day, now), args.output)
+    try:
+        atomic_write(args.output, encode(result))
+    except OSError as error:
+        print(f"output: {error}", file=sys.stderr)
+        return 1
     print(json.dumps({"date": result["date"], "weather": "weather" in result,
                       "markets": (result.get("markets") or {}).get("source"),
                       "session": (result.get("markets") or {}).get("session"),
