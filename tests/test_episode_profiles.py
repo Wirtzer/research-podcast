@@ -412,12 +412,13 @@ class EpisodeProfileTests(unittest.TestCase):
         ):
             with self.subTest(output=output):
                 self.call.reset_mock(side_effect=True)
-                self.call.return_value = (draft, "writer")
+                self.call.side_effect = [(draft + " " * attempt, f"writer-{attempt}") for attempt in range(3)]
                 config = {**core, "output_dir": str(self.root / output)}
                 with (patch.object(episode_sources, "load_source", return_value=packet),
                       self.assertRaisesRegex(podcast.Held, message)):
                     self.run_episode(config)
-                self.assertEqual(self.call.call_count, 1)
+                self.assertEqual(self.call.call_count, 3)
+                self.assertIn("Format check: ", self.call.call_args_list[1].args[1])
                 self.mix.assert_not_called()
 
         for cast in (None, {"speaker_one": "Zoey", "speaker_two": "Juno"}):

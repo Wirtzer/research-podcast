@@ -257,6 +257,43 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["audit_id"], "audit-revised")
         self.assertEqual(result["audit_attempt"], 1)
 
+    def test_a_draft_that_breaks_turn_order_is_rewritten_before_the_audit_sees_it(self):
+        lines = good_script().splitlines()
+        repeated = "\n".join(lines[:8] + [lines[7]] + lines[8:])
+        self.writer.side_effect = [
+            (repeated, "writer-repeated"), (good_script(), "writer-fixed"), ("PASS", "audit-fixed"),
+        ]
+        self.mix.side_effect = RuntimeError("local rendering did not complete")
+
+        with self.assertRaisesRegex(RuntimeError, "local rendering"):
+            self.run_episode()
+        self.mix.side_effect = self.fake_mix
+        result = self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 3)
+        rewrite_prompt = self.writer.call_args_list[1].args[1]
+        self.assertIn("Genie speaks twice in a row", rewrite_prompt)
+        self.assertIn("Synthetic evidence only", rewrite_prompt)
+        audit_request = self.writer.call_args_list[2].args[1]
+        self.assertNotIn("twice in a row", audit_request)
+        self.assertEqual(result["writer_id"], "writer-fixed")
+        self.assertEqual(result["audit_attempt"], 1)
+        self.assertEqual(self.run_episode(), result)
+        self.assertEqual(self.writer.call_count, 3)
+
+    def test_a_draft_that_keeps_breaking_turn_order_holds_with_the_specific_reason(self):
+        lines = good_script().splitlines()
+        repeated = "\n".join(lines[:8] + [lines[7]] + lines[8:])
+        self.writer.side_effect = [
+            (repeated, "writer-1"), (repeated + " ", "writer-2"), (repeated + "  ", "writer-3"),
+        ]
+
+        with self.assertRaisesRegex(podcast.Held, "Genie speaks twice in a row"):
+            self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 3)
+        self.mix.assert_not_called()
+
     def test_audit_revisions_stop_after_two_rewrites_across_runs(self):
         original = good_script().replace("a small effect", "a threefold improvement", 1)
         second = original.replace("threefold", "tenfold", 1)
