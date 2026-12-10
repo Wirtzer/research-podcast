@@ -177,6 +177,33 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["audit_id"], "audit-revised")
         self.mix.assert_called_once()
 
+    def test_one_finding_over_the_requested_count_still_reaches_the_rewrite(self):
+        original = good_script().replace("a small effect", "a threefold improvement", 1)
+        lines = [f"Passage {index} | The source gives no such result {index} | Describe it qualitatively"
+                 for index in range(podcast.MAX_AUDIT_FINDINGS_LINES + 1)]
+        self.writer.side_effect = [
+            (original, "writer-original"), ("HOLD\n" + "\n".join(lines), "audit-original"),
+            (good_script(), "writer-revised"), ("PASS", "audit-revised"),
+        ]
+
+        result = self.run_episode()
+
+        rewrite_prompt = self.writer.call_args_list[2].args[1]
+        for line in lines:
+            self.assertIn(line, rewrite_prompt)
+        self.assertEqual(result["audit_id"], "audit-revised")
+
+    def test_runaway_finding_count_holds_with_a_specific_reason(self):
+        lines = [f"Passage {index} | The source gives no such result | Describe it qualitatively"
+                 for index in range(podcast.AUDIT_FINDINGS_CEILING_LINES + 1)]
+        self.writer.side_effect = [(good_script(), "writer-original"), ("HOLD\n" + "\n".join(lines), "audit-original")]
+
+        with self.assertRaisesRegex(podcast.Held, "too many findings"):
+            self.run_episode()
+
+        self.assertEqual(self.writer.call_count, 2)
+        self.mix.assert_not_called()
+
     def test_runaway_audit_findings_hold_with_a_specific_reason(self):
         finding = f"Passage {'x' * podcast.AUDIT_FINDINGS_CEILING_BYTES} | The source gives no such result | Describe it qualitatively"
         self.writer.side_effect = [(good_script(), "writer-original"), (f"HOLD\n{finding}", "audit-original")]

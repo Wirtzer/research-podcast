@@ -43,6 +43,7 @@ MAX_AUDIT_REVISIONS = 2
 MAX_AUDIT_FINDINGS_BYTES = 1600
 MAX_AUDIT_FINDINGS_LINES = 6
 AUDIT_FINDINGS_CEILING_BYTES = 4096
+AUDIT_FINDINGS_CEILING_LINES = 12
 AUDIT_DIALOGUE_MARKER = "\n\nDialogue for audit:\n"
 FOLLOW_UP_AUDIT = (
     "\n\nEarlier audit rounds returned the findings below, and the writer revised the dialogue to address them. "
@@ -919,9 +920,11 @@ def audit_findings(text: str) -> str:
     if text == "HOLD":
         raise Held("the separate source audit did not pass and supplied no revision findings")
     lines = findings.split("\n")
-    if (verdict.removesuffix("\r") != "HOLD" or len(lines) > MAX_AUDIT_FINDINGS_LINES
+    if (verdict.removesuffix("\r") != "HOLD"
             or any(not valid_audit_finding(line.removesuffix("\r")) for line in lines)):
         raise Held("the separate source audit did not pass and returned a malformed verdict or findings")
+    if len(lines) > AUDIT_FINDINGS_CEILING_LINES:
+        raise Held("the separate source audit did not pass and returned too many findings to revise from")
     if len(findings.encode()) > AUDIT_FINDINGS_CEILING_BYTES:
         raise Held("the separate source audit did not pass and its findings are too long to revise from")
     return findings
