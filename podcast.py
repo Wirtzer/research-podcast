@@ -474,11 +474,18 @@ def validate_spoken_text(text: str) -> None:
         raise Held("remove the spoken pronunciation note; arXiv is pronounced by the renderer")
 
 
+def parse_dialogue(text: str):
+    try:
+        return parse_script(text)
+    except ValueError as problem:
+        raise Held(f"the script needs both hosts: {problem}") from problem
+
+
 def parse_cast_script(text: str):
     lines = [line for line in text.splitlines() if line.strip()]
     if not all(re.fullmatch(r"(?:Speaker One|Speaker Two): .+", line) for line in lines):
         raise Held("each cast script turn must start with an exact Speaker One or Speaker Two label")
-    turns, counts = parse_script(text)
+    turns, counts = parse_dialogue(text)
     if counts.keys() != set(SPEAKER_LABELS):
         raise Held("cast scripts require both Speaker One and Speaker Two")
     return turns, counts
@@ -495,7 +502,7 @@ def validate_dialogue(text: str, names: dict[str, str] | None = None, *,
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         if not all(re.fullmatch(r"(?:Genie|Samantha): .+", line) for line in lines):
             raise Held("each script turn must start with an exact Genie or Samantha label")
-        turns, counts = parse_script(text)
+        turns, counts = parse_dialogue(text)
         active_names = DEFAULT_HOST_NAMES if names is None else names
         interviewer = "Samantha"
     if counts.keys() != active_names.keys():
@@ -910,9 +917,10 @@ def revision_prompt(writer_prompt: str, script: str, findings: list[str]) -> str
 
 
 def recorded_audit_findings(day_dir: Path, attempt: int) -> list[str]:
-    return [audit_findings(json.loads(read_bytes(audit_attempt_directory(day_dir, earlier) / "audit.json",
-                                                 SCRIPT_LIMIT * 2))["text"].strip())
-            for earlier in range(attempt)]
+    """Findings from every earlier audit, skipping drafts that failed the format check and were never audited."""
+    receipts = (audit_attempt_directory(day_dir, earlier) / "audit.json" for earlier in range(attempt))
+    return [audit_findings(json.loads(read_bytes(receipt, SCRIPT_LIMIT * 2))["text"].strip())
+            for receipt in receipts if os.path.lexists(receipt)]
 
 
 def audit_findings(text: str) -> str:
@@ -1065,7 +1073,7 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
                 raise Held("the writer reused a provider response ID")
             provider_ids.add(writer["provider_id"])
             if writer["text_sha256"] in draft_digests:
-                raise Held("the revised script matches an earlier draft the source audit rejected")
+                raise Held("the revised script matches an earlier draft that was rejected")
             draft_digests.add(writer["text_sha256"])
             script = writer["text"]
             try:

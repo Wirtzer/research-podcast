@@ -308,6 +308,40 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.run_episode(), result)
         self.assertEqual(self.writer.call_count, 3)
 
+    def test_recorded_findings_rebuild_the_passing_audit_request_after_a_format_rewrite(self):
+        lines = good_script().splitlines()
+        repeated = "\n".join(lines[:8] + [lines[7]] + lines[8:])
+        revised = good_script().replace("a small effect", "a modest effect", 1)
+        self.writer.side_effect = [
+            (repeated, "writer-repeated"), (good_script(), "writer-fixed"), (f"HOLD\n{FINDING}", "audit-1"),
+            (revised, "writer-revised"), ("PASS", "audit-2"),
+        ]
+
+        result = self.run_episode()
+
+        archive = Path(self.config["output_dir"]) / DAY
+        self.assertEqual(result["audit_attempt"], 2)
+        self.assertEqual(podcast.recorded_audit_findings(archive, 2), [FINDING])
+        passing_request = self.writer.call_args_list[4].args[1]
+        audit = json.loads((archive / "audit-attempts" / "2" / "audit.json").read_text())
+        self.assertEqual(audit["request_sha256"], podcast.sha(passing_request.encode()))
+        self.assertTrue(passing_request.endswith(revised))
+        rebuilt = podcast.follow_up_audit_request(
+            passing_request.removesuffix(revised).split(podcast.FOLLOW_UP_AUDIT)[0] + podcast.AUDIT_DIALOGUE_MARKER,
+            podcast.recorded_audit_findings(archive, 2))
+        self.assertEqual(podcast.sha((rebuilt + revised).encode()), audit["request_sha256"])
+
+    def test_a_one_host_draft_is_rewritten_like_any_other_format_failure(self):
+        one_host = "\n".join(line for line in good_script().splitlines() if line.startswith("Samantha:"))
+        self.writer.side_effect = [
+            (one_host, "writer-one-host"), (good_script(), "writer-fixed"), ("PASS", "audit-fixed"),
+        ]
+
+        result = self.run_episode()
+
+        self.assertIn("Format check: ", self.writer.call_args_list[1].args[1])
+        self.assertEqual(result["writer_id"], "writer-fixed")
+
     def test_a_draft_that_keeps_breaking_turn_order_holds_with_the_specific_reason(self):
         lines = good_script().splitlines()
         repeated = "\n".join(lines[:8] + [lines[7]] + lines[8:])
@@ -514,9 +548,11 @@ class WorkflowTests(unittest.TestCase):
         self.writer.assert_not_called()
 
     def test_bad_script_is_held(self):
-        self.writer.side_effect = [("Genie: I will read this alone.", "writer-fixture")]
-        with self.assertRaises((ValueError, podcast.Held)):
+        self.writer.side_effect = [(f"Genie: I will read this alone{'.' * (attempt + 1)}", f"writer-{attempt}")
+                                   for attempt in range(3)]
+        with self.assertRaisesRegex(podcast.Held, "needs both hosts"):
             self.run_episode()
+        self.assertEqual(self.writer.call_count, 3)
         self.mix.assert_not_called()
 
     def test_writer_rejects_non_loopback_endpoint(self):
