@@ -284,9 +284,18 @@ The default profile is `research`. Newsletter and document profiles use the same
 }
 ```
 
-The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The hosts summarize the roundup in order and explain each essay’s argument with supporting details. The audit sends generic caveats and invented skepticism back for revision. Significant allegations, proposals, and uncertainty stay attributed in the relevant sentence.
+The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. Each Daily Briefing follows the same frame, and only the stories change from day to day:
 
-Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for an edition-day local forecast. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
+1. **Introductions.** Each host gives a one-line introduction, first Speaker One and then Speaker Two.
+2. **Opening and preview.** Speaker One gives the Pacific edition date, says “And this is your Daily Briefing,” and previews the day's broad theme in a sentence or two without listing segments.
+3. **Weather.** The local day-ahead forecast: conditions, the expected high, and rain details when supplied.
+4. **Markets.** Market direction with one or two named examples and a dated close. Any newsletter topic about the stock market or the economic news behind a move, such as an inflation report, is folded into this segment and does not return later.
+5. **Stories.** The remaining newsletter topics in the producer's order, which changes with each morning's issues. One host leads each story and the other reacts, adds a supporting detail, or asks a follow-up. Speaker One is the main anchor and leads most stories. Speaker Two leads some and passes stories back with questions such as “Zoey, does that stopgap settle the budget fight?”
+6. **Sign-off.** One closing line from each host.
+
+Episodes usually run 10 to 13 minutes over about 30 alternating turns. The format check holds a script in which Speaker One speaks less than 50 percent or more than 70 percent of the words, or in which a host talks about “the supplied text” instead of the reporting. A held script goes back to the writer with the reason, with up to two format rewrites on top of the two audit revisions. The audit holds a script that breaks the frame's order or brings market news back after the markets segment. It also sends generic caveats and invented skepticism back for revision. Significant allegations, proposals, and uncertainty stay attributed in the relevant sentence. Each edition records its dialogue style (`shared-hosting-v5` for new episodes), so editions made in an earlier style still verify against their own prompts.
+
+Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for a local forecast issued on the edition date or after noon the day before. Weather services often publish the morning's forecast the evening before. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
 
 ```json
 {
