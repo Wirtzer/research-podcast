@@ -57,6 +57,11 @@ class WeatherTests(unittest.TestCase):
                                          "Chance of precipitation: 77 percent.")
         self.assertEqual(row["source"], NWS)
 
+    def test_forecast_updated_late_last_night_is_used(self):
+        properties = {**self.properties, "updateTime": "2026-12-07T23:50:36-08:00"}
+        row = forecast({"properties": properties}, NWS, "Portland", self.now.date(), self.now)
+        self.assertIn("high near 54", row["summary"])
+
     def test_forecast_issued_yesterday_or_for_tomorrow_is_rejected(self):
         for change in ({"updateTime": (self.now - timedelta(days=1)).isoformat()},
                        {"periods": [{**self.period, "startTime": (self.now + timedelta(days=1)).isoformat()}]}):

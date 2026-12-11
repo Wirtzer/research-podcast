@@ -27,6 +27,14 @@ def short_script():
     return "\n".join(line.rstrip() for line in turns)
 
 
+def shared_script():
+    """A briefing fixture where the co-host also asks questions, as the shared-hosting style requires."""
+    lines = short_script().splitlines()
+    for index in (-1, -3):
+        lines[index] += " What stands out to you?"
+    return "\n".join(lines)
+
+
 def briefing_packet():
     return {"date": DAY, "profile": "newsletter", "title": "Test newsletter",
             "text": "The transit agency reported a new schedule.", "topics": [], "opening_format": "daily-briefing-v1",
@@ -240,7 +248,7 @@ class EpisodeProfileTests(unittest.TestCase):
                   "topics": [], "opening_format": "daily-briefing-v1",
                   "context": {"weather": {"status": "unavailable"}, "markets": {"status": "unavailable"}},
                   "provenance": {"run_id": "private producer receipt"}}
-        revised = (short_script().replace("Today we'll cover the process and its supporting examples.",
+        revised = (shared_script().replace("Today we'll cover the process and its supporting examples.",
                     "It's Friday, January second. And this is your Daily Briefing. How are morning commuters adapting?")
                     .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
                     .replace("Samantha", "Zoey").replace("Genie", "Juno"))
@@ -267,7 +275,7 @@ class EpisodeProfileTests(unittest.TestCase):
         config = {**self.config, "profile": "newsletter"}
         packet = briefing_packet()
         packet["text"] += " The agency did not say when the holiday routes will change."
-        script = short_script().replace(
+        script = shared_script().replace(
             "Today we'll cover the process and its supporting examples.",
             "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters.",
         )
@@ -345,10 +353,10 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertNotIn("Attribute the weather and market figures to their sources", writer)
         self.assertNotIn("Give the exact clock minute", writer)
 
-    def test_new_editorial_prompt_matches_the_dialogue_gate(self):
+    def test_new_briefing_prompt_matches_the_dialogue_gate(self):
         config = {**self.config, "profile": "newsletter"}
         packet = briefing_packet()
-        script = short_script().replace(
+        script = shared_script().replace(
             "Today we'll cover the process and its supporting examples.",
             "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters.",
         )
@@ -356,6 +364,10 @@ class EpisodeProfileTests(unittest.TestCase):
         def provider(_config, prompt, _nonce):
             self.assertIn("alternate on every turn", prompt)
             self.assertIn("at least three questions", prompt)
+            self.assertIn("Hold market news that returns after the markets segment" if prompt.startswith("Audit")
+                          else "Markets come up once", prompt)
+            self.assertIn("one host only asks questions" if prompt.startswith("Audit")
+                          else "neither host only asks questions", prompt)
             if prompt.startswith("Audit the dialogue"):
                 self.assertTrue(prompt.endswith(script))
                 return "PASS", "audit"
@@ -364,7 +376,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.call.side_effect = provider
         with patch.object(episode_sources, "load_source", return_value=packet):
             receipt = self.run_episode(config)
-        self.assertEqual(receipt["newsletter_dialogue_style"], "editorial-summary-v3")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v4")
         self.assertEqual(receipt["audit_id"], "audit")
 
     def test_prior_editorial_style_keeps_original_prompt_fingerprints(self):
@@ -375,6 +387,101 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertEqual(digest, "224105db3089b024db88c65ce647d02cb9b07f255a181b2ad577d0439e868cef")
         self.assertEqual(podcast.sha(writer.encode()), "051ec00121d4cfceb32daa6421c87ab3af837a98cf053643cd48e19f562a2a14")
         self.assertEqual(podcast.sha(audit.encode()), "2ac66a88c5c7c8bcf1ea3f1e2794283c66070ba383b0a4dc5e138190b7afc866")
+
+    def test_exchange_style_keeps_original_prompt_fingerprints(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        _, _, digest = podcast.profile_prompts(briefing_packet(), podcast.cast_names(cast), cast, revisions=True,
+                                               newsletter_style="editorial-summary-v3")
+        self.assertEqual(digest, "a20d884008aac78d2ab90ff00a5b44c827205628693d2cda93e9fae774518fd8")
+
+    def test_shared_style_keeps_prompt_fingerprints(self):
+        # Published shared-hosting episodes are re-verified against this digest; change the style name instead.
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        _, _, digest = podcast.profile_prompts(briefing_packet(), podcast.cast_names(cast), cast, revisions=True,
+                                               newsletter_style="shared-hosting-v4")
+        self.assertEqual(digest, "93af913f7e7ddff1d2c5e8708e234a1222f62a85aee15c060587b1ac3474d409")
+
+    def lopsided_script(self, follow_up="Hey Juno, what else?"):
+        return ("Speaker One: Hi, I'm Zoey.\nSpeaker Two: And I'm Juno.\n"
+                "Speaker One: It's Friday, January second. And this is your Daily Briefing. How are commutes changing?\n"
+                + "\n".join(f"Speaker {'Two' if index % 2 == 0 else 'One'}: "
+                             + ("The agency reported a new schedule with longer trips for riders. " * 12
+                                + "Which part matters most, Zoey?" if index % 2 == 0 else follow_up)
+                             for index in range(10)))
+
+    def test_one_sided_briefing_is_rewritten_until_both_hosts_carry_the_news(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
+        opening = "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters."
+        shared = (shared_script().replace("Today we'll cover the process and its supporting examples.", opening)
+                  .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
+                  .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        self.call.side_effect = [(self.lopsided_script(), "writer-1"), (shared, "writer-2"), ("PASS", "audit")]
+        with patch.object(episode_sources, "load_source", return_value=briefing_packet()):
+            receipt = self.run_episode(config)
+        first_writer, rewrite, audit = (call.args[1] for call in self.call.call_args_list)
+        self.assertIn("Zoey and Juno are co-anchors", first_writer)
+        self.assertIn("Start every line with the label Speaker One: or Speaker Two:", first_writer)
+        self.assertRegex(rewrite, r"Format check: Speaker One speaks \d+\.\d% of the words and must speak 35% to 65%; "
+                                  r"give Speaker One more of the stories and Speaker Two fewer")
+        self.assertTrue(audit.endswith(shared))
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v4")
+        self.assertEqual(receipt["audit_attempt"], 1)
+
+    def test_format_rewrites_do_not_spend_the_audit_revisions(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
+        opening = "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters."
+        shared = (shared_script().replace("Today we'll cover the process and its supporting examples.", opening)
+                  .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
+                  .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        finding = "Weather alert | The source gives no weather alert | Say that the forecast is unavailable"
+        self.call.side_effect = [
+            (self.lopsided_script(), "writer-1"), (self.lopsided_script("Hey Juno, and then?"), "writer-2"),
+            (shared, "writer-3"), (f"HOLD\n{finding}", "audit-1"),
+            (shared + " ", "writer-4"), (f"HOLD\n{finding}", "audit-2"),
+            (shared + "  ", "writer-5"), ("PASS", "audit-3"),
+        ]
+        with patch.object(episode_sources, "load_source", return_value=briefing_packet()):
+            receipt = self.run_episode(config)
+        self.assertEqual(receipt["audit_attempt"], podcast.LAST_DRAFT_ATTEMPT)
+        self.assertEqual(receipt["audit_id"], "audit-3")
+        day = podcast.episode_directory(config, DAY)
+        self.assertEqual(podcast.recorded_audit_findings(day, receipt["audit_attempt"]), [finding, finding])
+
+    def test_a_third_format_failure_holds_even_with_audit_revisions_left(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
+        self.call.side_effect = [(self.lopsided_script() + " " * attempt, f"writer-{attempt}") for attempt in range(3)]
+        with (patch.object(episode_sources, "load_source", return_value=briefing_packet()),
+              self.assertRaisesRegex(podcast.Held, "Speaker One speaks")):
+            self.run_episode(config)
+        self.assertEqual(self.call.call_count, 3)
+        self.mix.assert_not_called()
+
+    def test_shared_hosting_rewrites_talk_about_the_supplied_text(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        names, prefix = podcast.cast_names(cast), "It's Friday, January second. And this is your Daily Briefing."
+        opening = prefix + " Here's what's changing for commuters."
+        script = (shared_script().replace("Today we'll cover the process and its supporting examples.", opening)
+                  .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
+                  .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        podcast.validate_dialogue(script, names, cast=cast, profile="newsletter", briefing_prefix=prefix,
+                                  shared_hosting=True)
+        meta = script.replace("What stands out to you?", "The supplied text doesn't say why.", 1)
+        with self.assertRaisesRegex(podcast.Held, r"turn \d+ talks about the supplied text"):
+            podcast.validate_dialogue(meta, names, cast=cast, profile="newsletter", briefing_prefix=prefix,
+                                      shared_hosting=True)
+
+    def test_shared_hosting_holds_a_lopsided_word_share(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        names, prefix = podcast.cast_names(cast), "It's Friday, January second. And this is your Daily Briefing."
+        with self.assertRaisesRegex(podcast.Held, r"Speaker One speaks \d+\.\d% of the words and must speak 35% "
+                                                  r"to 65%; give Speaker One more of the stories"):
+            podcast.validate_dialogue(self.lopsided_script(), names, cast=cast, profile="newsletter",
+                                      briefing_prefix=prefix, shared_hosting=True)
+        podcast.validate_dialogue(self.lopsided_script(), names, cast=cast, profile="newsletter",
+                                  briefing_prefix=prefix)
 
     def test_first_summary_style_keeps_original_prompt_fingerprints(self):
         writer, audit, digest = podcast.profile_prompts(
@@ -389,7 +496,7 @@ class EpisodeProfileTests(unittest.TestCase):
         prefix = "It's Friday, January second. And this is your Daily Briefing."
         preview = "How are U.S. commuters adapting to longer trips?"
         legacy_preview = "Today we'll cover the process and its supporting examples."
-        baseline = short_script()
+        baseline = shared_script()
         script = baseline.replace(legacy_preview, f"{prefix} {preview}").replace("It's Friday", "It’s Friday")
         core = {**self.config, "profile": "newsletter"}
         packet = {"date": DAY, "profile": "newsletter", "title": "Morning newsletter", "text": "Fixture synopsis.",

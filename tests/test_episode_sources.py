@@ -184,6 +184,17 @@ class NewsletterSourceTests(unittest.TestCase):
         self.assertEqual(packet["context"]["markets"]["session"], "premarket")
         self.assertEqual(packet["context"]["weather"], {"status": "unavailable"})
 
+    def test_forecast_issued_the_evening_before_is_used_but_not_the_morning_before(self):
+        self.write_receipt(latest=True)
+        self.config["newsletter_context"] = str(self.context)
+        weather = {"kind": "forecast", "summary": "Expect rain in Seattle with a high near 48.",
+                   "as_of": "2025-12-03T23:50:36-08:00", "source": "National Weather Service"}
+        write_json(self.context, {"date": DAY, "weather": weather})
+        self.assertEqual(self.load()["context"]["weather"], {"status": "available", **weather})
+        write_json(self.context, {"date": DAY, "weather": {**weather, "as_of": "2025-12-03T07:30:00-08:00"}})
+        with self.assertRaisesRegex(ValueError, "another edition date"):
+            self.load()
+
     def test_market_lead_is_bound_to_context_and_rejects_invalid_source(self):
         self.write_receipt()
         self.config["newsletter_context"] = str(self.context)
@@ -270,7 +281,7 @@ class NewsletterSourceTests(unittest.TestCase):
         fields = {"summary": "Fixture summary", "source": "Fixture source"}
         for data in (
             {"date": "2025-12-05"},
-            {"date": DAY, "weather": {**fields, "kind": "forecast", "as_of": "2025-12-04T00:00:00Z"}},
+            {"date": DAY, "weather": {**fields, "kind": "forecast", "as_of": "2025-12-03T19:59:00Z"}},
             {"date": DAY, "weather": {**fields, "as_of": "2035-12-04T07:00:00-08:00"}},
             {"date": DAY, "weather": {**fields, "as_of": "2025-12-04T09:00:00"}},
             {"date": DAY, "markets": {**fields, "as_of": "2025-12-04T11:00:00-05:00", "session": "reported_close"}},

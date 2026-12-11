@@ -86,12 +86,16 @@ def get(url, headers, limit, timeout):
 
 # Weather
 
+# The weather service often last updates the day's forecast the evening before.
+FORECAST_PREVIOUS_DAY_FROM = time(12)
+
 
 def forecast(payload, source, place, day, now):
-    """Pick the edition day's daytime period from an NWS forecast issued that day."""
+    """Pick the edition day's daytime period from an NWS forecast issued that day or the evening before."""
     props = payload["properties"]
     issued = datetime.fromisoformat(props["updateTime"])
-    if issued.utcoffset() is None or issued > now or issued.astimezone(now.tzinfo).date() != day:
+    earliest = datetime.combine(day - timedelta(days=1), FORECAST_PREVIOUS_DAY_FROM, now.tzinfo)
+    if issued.utcoffset() is None or issued > now or issued < earliest:
         raise ValueError("forecast issuance is outside this edition")
 
     def same_day(period):

@@ -1,7 +1,7 @@
 """Load bounded, traceable local inputs for newsletter and document episodes."""
 
 from contextlib import contextmanager
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 from io import BytesIO
 import json
@@ -27,6 +27,8 @@ OBSERVATION_TIME = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})"
 )
 PACIFIC = ZoneInfo("America/Los_Angeles")
+# The weather service often last updates the day's forecast the evening before.
+FORECAST_PREVIOUS_DAY_FROM = time(12)
 EASTERN = ZoneInfo("America/New_York")
 
 
@@ -244,7 +246,10 @@ def _context_entry(row, name, day, now, *, legacy):
         kind = row.get("kind")
         if not legacy and kind in (None, "observation"):
             return {"status": "unavailable"}
-        if observed.astimezone(PACIFIC).date() != day:
+        issued = observed.astimezone(PACIFIC)
+        evening_before = (not legacy and kind == "forecast" and issued.date() == day - timedelta(days=1)
+                          and issued.time() >= FORECAST_PREVIOUS_DAY_FROM)
+        if issued.date() != day and not evening_before:
             raise ValueError("weather observation belongs to another edition date")
         if legacy:
             return result

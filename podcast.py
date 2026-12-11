@@ -39,7 +39,17 @@ AUDIT_POLICY = "bounded-revisions-v1"
 NEWSLETTER_DIALOGUE_STYLE = "reported-summary-v1"
 NEWSLETTER_EDITORIAL_STYLE = "editorial-summary-v2"
 NEWSLETTER_EXCHANGE_STYLE = "editorial-summary-v3"
+NEWSLETTER_SHARED_STYLE = "shared-hosting-v4"
+NEWSLETTER_STYLES = (NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE,
+                     NEWSLETTER_SHARED_STYLE)
+# Shared hosting: each host carries 35 to 65 percent of the words.
+SHARED_LEAD_WORD_SHARE = (0.35, 0.65)
+# Hosts speak about the reporting, never about the writer's input.
+SOURCE_META_TALK = re.compile(r"\b(?:supplied|provided) (?:text|evidence|source|sources|material|packet)\b", re.I)
 MAX_AUDIT_REVISIONS = 2
+# Drafts that fail the deterministic format check are rewritten from a separate budget, never audited.
+MAX_FORMAT_REWRITES = 2
+LAST_DRAFT_ATTEMPT = MAX_AUDIT_REVISIONS + MAX_FORMAT_REWRITES
 MAX_AUDIT_FINDINGS_BYTES = 1600
 MAX_AUDIT_FINDINGS_LINES = 6
 AUDIT_FINDINGS_CEILING_BYTES = 4096
@@ -491,9 +501,22 @@ def parse_cast_script(text: str):
     return turns, counts
 
 
+def validate_shared_hosting(turns, counts, lead: str, co_host: str) -> None:
+    meta = next((number for number, turn in enumerate(turns, start=1) if SOURCE_META_TALK.search(turn.text)), None)
+    if meta is not None:
+        raise Held(f"turn {meta} talks about the supplied text; say what the reporting does or doesn't cover, "
+                   "as a host would")
+    low, high = SHARED_LEAD_WORD_SHARE
+    share = counts[lead] / sum(counts.values())
+    if not low <= share <= high:
+        more, less = (lead, co_host) if share < low else (co_host, lead)
+        raise Held(f"{lead} speaks {share:.1%} of the words and must speak {low:.0%} to {high:.0%}; "
+                   f"give {more} more of the stories and {less} fewer")
+
+
 def validate_dialogue(text: str, names: dict[str, str] | None = None, *,
                       cast: dict[str, str] | None = None, profile: str = "research",
-                      briefing_prefix: str | None = None) -> int:
+                      briefing_prefix: str | None = None, shared_hosting: bool = False) -> int:
     if cast is not None:
         turns, counts = parse_cast_script(text)
         active_names = cast_names(cast)
@@ -518,6 +541,8 @@ def validate_dialogue(text: str, names: dict[str, str] | None = None, *,
         raise Held(f"{interviewer} needs to ask at least three questions")
     validate_opening(turns, active_names, cast_enabled=cast is not None, briefing_prefix=briefing_prefix)
     validate_named_question(turns, active_names, cast_enabled=cast is not None)
+    if shared_hosting:
+        validate_shared_hosting(turns, counts, interviewer, next(name for name in counts if name != interviewer))
     words = sum(counts.values())
     if profile == "research":
         validate_spoken_text(text)
@@ -731,7 +756,7 @@ def research_prompts(paper: dict, prompt: bytes, names: dict[str, str], cast: di
 
 def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
                     revisions: bool = False,
-                    newsletter_style: str | None = NEWSLETTER_EXCHANGE_STYLE) -> tuple[str, str, str]:
+                    newsletter_style: str | None = NEWSLETTER_SHARED_STYLE) -> tuple[str, str, str]:
     evidence = {key: packet[key] for key in ("date", "title", "text", "topics")}
     briefing_prefix = daily_briefing_prefix(packet)
     preview = "Start turn three with Today or In this episode and preview the specific topics. "
@@ -804,9 +829,7 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
     turn_rules = "Alternate 10 or more turns and write 400–3000 words. "
     handoffs = (f"{interviewer} asks at least three questions, including one directly addressing the other host by "
                 "speaking their actual name. ")
-    if briefing_prefix and newsletter_style in (
-        NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE
-    ):
+    if briefing_prefix and newsletter_style in NEWSLETTER_STYLES:
         handoffs = (
             f"At a natural handoff, {interviewer} asks a direct question using the other host's spoken name. "
             "Clarify what happened, give useful context, or explain what changes for listeners. "
@@ -824,10 +847,20 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "or a question about the facts, context, or impact. Preserve uncertainty stated in the source, "
             "attribute allegations and estimates, and explain material differences between reported accounts. "
         )
-    if briefing_prefix and newsletter_style in (NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE):
-        coverage = (
+    shared = newsletter_style == NEWSLETTER_SHARED_STYLE
+    if briefing_prefix and newsletter_style in (NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE,
+                                                NEWSLETTER_SHARED_STYLE):
+        topic_order = (
+            "After the preview, give the local day-ahead forecast, then the markets segment, then cover the "
+            "remaining topics in checklist order. Markets come up once: the markets segment gives market "
+            "direction and also covers any checklist topic about the stock market or the economic news behind "
+            "the move, such as inflation, interest rates or a reported close, and those topics do not return "
+            "later. " if shared else
             "After the preview, give the local day-ahead forecast, then market direction, then cover every "
-            "topic in checklist order. Give the expected conditions, high, and rain details when supplied. "
+            "topic in checklist order. "
+        )
+        coverage = (
+            topic_order + "Give the expected conditions, high, and rain details when supplied. "
             "Keep the forecast provider in the evidence and speak the forecast plainly. State when context is "
             "unavailable. For markets, say the direction in natural language such as 'Stocks are down this morning.' "
             "Say premarket when relevant and date any reported close. Skip routine comments about the market being "
@@ -843,7 +876,10 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
         audit = (
             "Audit the dialogue against the newsletter evidence. Require standalone introductions and "
             f'"{briefing_prefix}" at the start of turn three, then a brief thematic preview, day-ahead weather, '
-            "market direction, and substantive coverage of every topic in order. Verify forecast details and "
+            + ("market direction with any market-moving checklist topic folded into it, and substantive coverage "
+               "of every other topic in order. Hold market news that returns after the markets segment. "
+               if shared else "market direction, and substantive coverage of every topic in order. ")
+            + "Verify forecast details and "
             "hold spoken forecast provider names or issuance times. Check market figures and examples against "
             "their session. Hold market-open disclaimers and misleading timing. Require an explicit date for a "
             "reported close. Hold omission of the supplied market lead or its material catalyst. Check that "
@@ -853,7 +889,7 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "disclaimers that repeat attribution or add no information. Hold invented skepticism and replace it "
             "with substantive reporting, reasoning, or a listener-focused question grounded in the evidence. "
         )
-    if briefing_prefix and newsletter_style == NEWSLETTER_EXCHANGE_STYLE:
+    if briefing_prefix and newsletter_style in (NEWSLETTER_EXCHANGE_STYLE, NEWSLETTER_SHARED_STYLE):
         turn_rules = (
             "Use at least 10 turns and alternate on every turn. Each line after the first uses the opposite "
             "speaker label from the line before it. Write 400–3000 words. "
@@ -861,6 +897,21 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
         handoffs = f"Give {interviewer} at least three questions across the episode. " + handoffs
         audit += (f"Require the speakers to alternate on every turn and {interviewer} to ask at least three questions, "
                   "including one that addresses the other host by name. ")
+    if briefing_prefix and shared:
+        lead, co_host = names.get(interviewer, interviewer), names.get(explainer, explainer)
+        handoffs += (
+            f"{lead} and {co_host} are co-anchors who share the news; neither host only asks questions. Take "
+            "turns leading stories: the host who leads a story explains it, and the other host reacts, adds a "
+            f"supporting detail from the evidence, or asks one follow-up. {lead} leads slightly more stories "
+            f"than {co_host}; aim for each host to speak at least 40 percent of the words. Pass stories with "
+            f"varied, natural handoffs, such as '{co_host}, why don't you take "
+            f"us through the agent news?' or 'I saw some agent news this week. What did you make of it, {lead}?' "
+            f"Not every story starts with a question. Use a host's name only at real handoffs. {co_host} asks "
+            f"at least two questions across the episode. Start every line with the label {interviewer}: or "
+            f"{explainer}:, never with a host's display name. "
+        )
+        audit += ("Require shared hosting: both hosts lead stories and both ask questions. Hold a script where "
+                  "one host only asks questions while the other delivers the news. ")
     writer = (
         purpose + "Return dialogue only, one physical line per turn. "
         f"Use exactly the labels {interviewer} and {explainer}. Use these display names: "
@@ -991,7 +1042,7 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
         if previous is None and has_attempt:
             raise Held("the episode identity is missing after a writer or audit attempt")
         revisions = previous is None or previous.get("audit_policy") == AUDIT_POLICY
-        latest_attempt = next((attempt for attempt in range(MAX_AUDIT_REVISIONS, 0, -1)
+        latest_attempt = next((attempt for attempt in range(LAST_DRAFT_ATTEMPT, 0, -1)
                                if os.path.lexists(audit_attempt_directory(day_dir, attempt))), 0)
         if latest_attempt and not revisions:
             raise Held("audit revisions are missing their pinned audit policy")
@@ -1006,15 +1057,13 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
         names = cast_names(cast) if cast is not None else host_names(config)
         rules = pronunciation_snapshot(config)
         runtime = configured_voice_runtime(config, cast)
+        newsletter_style = None
         if scope:
             packet, binding = pin_episode_source(day_dir, config, day, scope, previous)
-            newsletter_style = None
             if packet.get("opening_format") == DAILY_BRIEFING_FORMAT:
-                newsletter_style = (NEWSLETTER_EXCHANGE_STYLE if previous is None
+                newsletter_style = (NEWSLETTER_SHARED_STYLE if previous is None
                                     else previous.get("newsletter_dialogue_style"))
-                if newsletter_style not in (
-                    None, NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE
-                ):
+                if newsletter_style not in (None, *NEWSLETTER_STYLES):
                     raise Held("the episode uses an unknown newsletter dialogue style")
             writer_prompt, audit_prompt, prompt_digest = profile_prompts(
                 packet, names, cast, revisions=revisions, newsletter_style=newsletter_style)
@@ -1052,7 +1101,8 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
         prompt = writer_prompt
         profile = scope.get("profile", "research")
         briefing_prefix = daily_briefing_prefix(packet)
-        last_attempt = MAX_AUDIT_REVISIONS if revisions else 0
+        last_attempt = LAST_DRAFT_ATTEMPT if revisions else 0
+        format_rewrites = audit_rounds = 0
         provider_ids = set()
         draft_digests = set()
         earlier_findings = []
@@ -1077,10 +1127,12 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
             draft_digests.add(writer["text_sha256"])
             script = writer["text"]
             try:
-                words = validate_dialogue(script, names, cast=cast, profile=profile, briefing_prefix=briefing_prefix)
+                words = validate_dialogue(script, names, cast=cast, profile=profile, briefing_prefix=briefing_prefix,
+                                          shared_hosting=newsletter_style == NEWSLETTER_SHARED_STYLE)
             except Held as problem:
-                if not revisions or attempt == last_attempt:
+                if not revisions or format_rewrites == MAX_FORMAT_REWRITES or attempt == last_attempt:
                     raise
+                format_rewrites += 1
                 writer_notes.append(f"Format check: {problem}")
                 prompt = revision_prompt(writer_prompt, script, writer_notes)
                 continue
@@ -1095,8 +1147,9 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
             if not revisions:
                 raise Held("the separate source audit did not pass")
             findings = audit_findings(verdict)
-            if attempt == last_attempt:
-                raise Held(f"the separate source audit did not pass after {last_attempt} revisions")
+            if audit_rounds == MAX_AUDIT_REVISIONS or attempt == last_attempt:
+                raise Held(f"the separate source audit did not pass after {MAX_AUDIT_REVISIONS} revisions")
+            audit_rounds += 1
             earlier_findings.append(findings)
             writer_notes.append(findings)
             prompt = revision_prompt(writer_prompt, script, writer_notes)
@@ -1121,7 +1174,7 @@ def review_source(day_dir: Path, day: str, origin: str, *, scope: dict | None = 
     elif origin == "draft":
         identity = read_day_identity(day_dir, day)
         revisions = (identity or {}).get("audit_policy") == AUDIT_POLICY
-        last_attempt = MAX_AUDIT_REVISIONS if revisions else 0
+        last_attempt = LAST_DRAFT_ATTEMPT if revisions else 0
         if draft_attempt is None:
             draft_attempt = next((attempt for attempt in range(last_attempt, 0, -1)
                                   if os.path.lexists(audit_attempt_directory(day_dir, attempt) / "writer.json")), 0)
