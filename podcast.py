@@ -39,11 +39,13 @@ AUDIT_POLICY = "bounded-revisions-v1"
 NEWSLETTER_DIALOGUE_STYLE = "reported-summary-v1"
 NEWSLETTER_EDITORIAL_STYLE = "editorial-summary-v2"
 NEWSLETTER_EXCHANGE_STYLE = "editorial-summary-v3"
-NEWSLETTER_SHARED_STYLE = "shared-hosting-v4"
+NEWSLETTER_EVEN_SHARED_STYLE = "shared-hosting-v4"
+NEWSLETTER_SHARED_STYLE = "shared-hosting-v5"
+# Share of the words the lead host speaks in each shared-hosting style: v4 splits the news evenly,
+# v5 makes the lead the main anchor.
+SHARED_LEAD_WORD_SHARE = {NEWSLETTER_EVEN_SHARED_STYLE: (0.35, 0.65), NEWSLETTER_SHARED_STYLE: (0.50, 0.70)}
 NEWSLETTER_STYLES = (NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE,
-                     NEWSLETTER_SHARED_STYLE)
-# Shared hosting: each host carries 35 to 65 percent of the words.
-SHARED_LEAD_WORD_SHARE = (0.35, 0.65)
+                     *SHARED_LEAD_WORD_SHARE)
 # Hosts speak about the reporting, never about the writer's input.
 SOURCE_META_TALK = re.compile(r"\b(?:supplied|provided) (?:text|evidence|source|sources|material|packet)\b", re.I)
 MAX_AUDIT_REVISIONS = 2
@@ -501,12 +503,12 @@ def parse_cast_script(text: str):
     return turns, counts
 
 
-def validate_shared_hosting(turns, counts, lead: str, co_host: str) -> None:
+def validate_shared_hosting(turns, counts, lead: str, co_host: str, lead_share: tuple[float, float]) -> None:
     meta = next((number for number, turn in enumerate(turns, start=1) if SOURCE_META_TALK.search(turn.text)), None)
     if meta is not None:
         raise Held(f"turn {meta} talks about the supplied text; say what the reporting does or doesn't cover, "
                    "as a host would")
-    low, high = SHARED_LEAD_WORD_SHARE
+    low, high = lead_share
     share = counts[lead] / sum(counts.values())
     if not low <= share <= high:
         more, less = (lead, co_host) if share < low else (co_host, lead)
@@ -516,7 +518,8 @@ def validate_shared_hosting(turns, counts, lead: str, co_host: str) -> None:
 
 def validate_dialogue(text: str, names: dict[str, str] | None = None, *,
                       cast: dict[str, str] | None = None, profile: str = "research",
-                      briefing_prefix: str | None = None, shared_hosting: bool = False) -> int:
+                      briefing_prefix: str | None = None,
+                      lead_share: tuple[float, float] | None = None) -> int:
     if cast is not None:
         turns, counts = parse_cast_script(text)
         active_names = cast_names(cast)
@@ -541,8 +544,9 @@ def validate_dialogue(text: str, names: dict[str, str] | None = None, *,
         raise Held(f"{interviewer} needs to ask at least three questions")
     validate_opening(turns, active_names, cast_enabled=cast is not None, briefing_prefix=briefing_prefix)
     validate_named_question(turns, active_names, cast_enabled=cast is not None)
-    if shared_hosting:
-        validate_shared_hosting(turns, counts, interviewer, next(name for name in counts if name != interviewer))
+    if lead_share is not None:
+        validate_shared_hosting(turns, counts, interviewer, next(name for name in counts if name != interviewer),
+                                lead_share)
     words = sum(counts.values())
     if profile == "research":
         validate_spoken_text(text)
@@ -847,9 +851,8 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "or a question about the facts, context, or impact. Preserve uncertainty stated in the source, "
             "attribute allegations and estimates, and explain material differences between reported accounts. "
         )
-    shared = newsletter_style == NEWSLETTER_SHARED_STYLE
-    if briefing_prefix and newsletter_style in (NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE,
-                                                NEWSLETTER_SHARED_STYLE):
+    shared = newsletter_style in SHARED_LEAD_WORD_SHARE
+    if briefing_prefix and (shared or newsletter_style in (NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE)):
         topic_order = (
             "After the preview, give the local day-ahead forecast, then the markets segment, then cover the "
             "remaining topics in checklist order. Markets come up once: the markets segment gives market "
@@ -889,7 +892,7 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "disclaimers that repeat attribution or add no information. Hold invented skepticism and replace it "
             "with substantive reporting, reasoning, or a listener-focused question grounded in the evidence. "
         )
-    if briefing_prefix and newsletter_style in (NEWSLETTER_EXCHANGE_STYLE, NEWSLETTER_SHARED_STYLE):
+    if briefing_prefix and (shared or newsletter_style == NEWSLETTER_EXCHANGE_STYLE):
         turn_rules = (
             "Use at least 10 turns and alternate on every turn. Each line after the first uses the opposite "
             "speaker label from the line before it. Write 400–3000 words. "
@@ -899,11 +902,14 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
                   "including one that addresses the other host by name. ")
     if briefing_prefix and shared:
         lead, co_host = names.get(interviewer, interviewer), names.get(explainer, explainer)
+        balance = (f"{lead} leads slightly more stories than {co_host}; aim for each host to speak at least "
+                   "40 percent of the words." if newsletter_style == NEWSLETTER_EVEN_SHARED_STYLE else
+                   f"{lead} is the main anchor and leads more of the stories than {co_host}; aim for {lead} to "
+                   f"speak about 55 to 60 percent of the words and {co_host} at least a third.")
         handoffs += (
             f"{lead} and {co_host} are co-anchors who share the news; neither host only asks questions. Take "
             "turns leading stories: the host who leads a story explains it, and the other host reacts, adds a "
-            f"supporting detail from the evidence, or asks one follow-up. {lead} leads slightly more stories "
-            f"than {co_host}; aim for each host to speak at least 40 percent of the words. Pass stories with "
+            f"supporting detail from the evidence, or asks one follow-up. {balance} Pass stories with "
             f"varied, natural handoffs, such as '{co_host}, why don't you take "
             f"us through the agent news?' or 'I saw some agent news this week. What did you make of it, {lead}?' "
             f"Not every story starts with a question. Use a host's name only at real handoffs. {co_host} asks "
@@ -1128,7 +1134,7 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
             script = writer["text"]
             try:
                 words = validate_dialogue(script, names, cast=cast, profile=profile, briefing_prefix=briefing_prefix,
-                                          shared_hosting=newsletter_style == NEWSLETTER_SHARED_STYLE)
+                                          lead_share=SHARED_LEAD_WORD_SHARE.get(newsletter_style))
             except Held as problem:
                 if not revisions or format_rewrites == MAX_FORMAT_REWRITES or attempt == last_attempt:
                     raise

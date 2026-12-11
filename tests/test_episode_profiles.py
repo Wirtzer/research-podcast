@@ -28,11 +28,21 @@ def short_script():
 
 
 def shared_script():
-    """A briefing fixture where the co-host also asks questions, as the shared-hosting style requires."""
+    """A briefing fixture where the co-host also asks questions and the lead carries most of the news,
+    as the shared-hosting style requires."""
     lines = short_script().splitlines()
+    for index in (2, 4, 6, 8):
+        lines[index] += " Riders on the early routes will also see more frequent trains and shorter waits each morning."
     for index in (-1, -3):
         lines[index] += " What stands out to you?"
     return "\n".join(lines)
+
+
+def cast_briefing(script, prefix="It's Friday, January second. And this is your Daily Briefing."):
+    return (script.replace("Today we'll cover the process and its supporting examples.",
+                           prefix + " Here's what's changing for commuters.")
+            .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
+            .replace("Samantha", "Zoey").replace("Genie", "Juno"))
 
 
 def briefing_packet():
@@ -376,7 +386,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.call.side_effect = provider
         with patch.object(episode_sources, "load_source", return_value=packet):
             receipt = self.run_episode(config)
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v4")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v5")
         self.assertEqual(receipt["audit_id"], "audit")
 
     def test_prior_editorial_style_keeps_original_prompt_fingerprints(self):
@@ -401,6 +411,27 @@ class EpisodeProfileTests(unittest.TestCase):
                                                newsletter_style="shared-hosting-v4")
         self.assertEqual(digest, "93af913f7e7ddff1d2c5e8708e234a1222f62a85aee15c060587b1ac3474d409")
 
+    def test_lead_anchor_style_keeps_prompt_fingerprints(self):
+        # Published lead-anchor episodes are re-verified against this digest; change the style name instead.
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        writer, _, digest = podcast.profile_prompts(briefing_packet(), podcast.cast_names(cast), cast,
+                                                    revisions=True, newsletter_style="shared-hosting-v5")
+        self.assertIn("Zoey is the main anchor and leads more of the stories than Juno; aim for Zoey to speak "
+                      "about 55 to 60 percent of the words and Juno at least a third.", writer)
+        self.assertEqual(digest, "720e874fbc95b614391dbd21233d2f3d91bfcd7f1bfcf9db09f8329c18873751")
+
+    def test_lead_anchor_style_holds_an_even_split_that_the_even_style_accepts(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        names, prefix = podcast.cast_names(cast), "It's Friday, January second. And this is your Daily Briefing."
+        even = cast_briefing(short_script().replace("Hey Genie, ", "Hey Genie, can you hear me? ")
+                             .replace("background. The", "background. What stands out? The", 1))
+        podcast.validate_dialogue(even, names, cast=cast, profile="newsletter", briefing_prefix=prefix,
+                                  lead_share=podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v4"])
+        with self.assertRaisesRegex(podcast.Held, r"Speaker One speaks 4\d\.\d% of the words and must speak 50% "
+                                                  r"to 70%; give Speaker One more of the stories"):
+            podcast.validate_dialogue(even, names, cast=cast, profile="newsletter", briefing_prefix=prefix,
+                                      lead_share=podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v5"])
+
     def lopsided_script(self, follow_up="Hey Juno, what else?"):
         return ("Speaker One: Hi, I'm Zoey.\nSpeaker Two: And I'm Juno.\n"
                 "Speaker One: It's Friday, January second. And this is your Daily Briefing. How are commutes changing?\n"
@@ -412,29 +443,23 @@ class EpisodeProfileTests(unittest.TestCase):
     def test_one_sided_briefing_is_rewritten_until_both_hosts_carry_the_news(self):
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
         config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
-        opening = "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters."
-        shared = (shared_script().replace("Today we'll cover the process and its supporting examples.", opening)
-                  .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
-                  .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        shared = cast_briefing(shared_script())
         self.call.side_effect = [(self.lopsided_script(), "writer-1"), (shared, "writer-2"), ("PASS", "audit")]
         with patch.object(episode_sources, "load_source", return_value=briefing_packet()):
             receipt = self.run_episode(config)
         first_writer, rewrite, audit = (call.args[1] for call in self.call.call_args_list)
         self.assertIn("Zoey and Juno are co-anchors", first_writer)
         self.assertIn("Start every line with the label Speaker One: or Speaker Two:", first_writer)
-        self.assertRegex(rewrite, r"Format check: Speaker One speaks \d+\.\d% of the words and must speak 35% to 65%; "
+        self.assertRegex(rewrite, r"Format check: Speaker One speaks \d+\.\d% of the words and must speak 50% to 70%; "
                                   r"give Speaker One more of the stories and Speaker Two fewer")
         self.assertTrue(audit.endswith(shared))
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v4")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v5")
         self.assertEqual(receipt["audit_attempt"], 1)
 
     def test_format_rewrites_do_not_spend_the_audit_revisions(self):
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
         config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
-        opening = "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters."
-        shared = (shared_script().replace("Today we'll cover the process and its supporting examples.", opening)
-                  .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
-                  .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        shared = cast_briefing(shared_script())
         finding = "Weather alert | The source gives no weather alert | Say that the forecast is unavailable"
         self.call.side_effect = [
             (self.lopsided_script(), "writer-1"), (self.lopsided_script("Hey Juno, and then?"), "writer-2"),
@@ -462,16 +487,13 @@ class EpisodeProfileTests(unittest.TestCase):
     def test_shared_hosting_rewrites_talk_about_the_supplied_text(self):
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
         names, prefix = podcast.cast_names(cast), "It's Friday, January second. And this is your Daily Briefing."
-        opening = prefix + " Here's what's changing for commuters."
-        script = (shared_script().replace("Today we'll cover the process and its supporting examples.", opening)
-                  .replace("Samantha:", "Speaker One:").replace("Genie:", "Speaker Two:")
-                  .replace("Samantha", "Zoey").replace("Genie", "Juno"))
+        script, share = cast_briefing(shared_script(), prefix), podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v5"]
         podcast.validate_dialogue(script, names, cast=cast, profile="newsletter", briefing_prefix=prefix,
-                                  shared_hosting=True)
+                                  lead_share=share)
         meta = script.replace("What stands out to you?", "The supplied text doesn't say why.", 1)
         with self.assertRaisesRegex(podcast.Held, r"turn \d+ talks about the supplied text"):
             podcast.validate_dialogue(meta, names, cast=cast, profile="newsletter", briefing_prefix=prefix,
-                                      shared_hosting=True)
+                                      lead_share=share)
 
     def test_shared_hosting_holds_a_lopsided_word_share(self):
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
@@ -479,7 +501,8 @@ class EpisodeProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(podcast.Held, r"Speaker One speaks \d+\.\d% of the words and must speak 35% "
                                                   r"to 65%; give Speaker One more of the stories"):
             podcast.validate_dialogue(self.lopsided_script(), names, cast=cast, profile="newsletter",
-                                      briefing_prefix=prefix, shared_hosting=True)
+                                      briefing_prefix=prefix,
+                                      lead_share=podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v4"])
         podcast.validate_dialogue(self.lopsided_script(), names, cast=cast, profile="newsletter",
                                   briefing_prefix=prefix)
 
