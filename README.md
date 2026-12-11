@@ -1,6 +1,6 @@
 # Research Podcast
 
-Turn the day's top research paper, your morning newsletter roundup, or a document into a two-host podcast. A configured loopback text writer drafts the script and makes a separate source-audit request. The two local voices synthesize the audio. The final MP3 is ready for listening and selective sharing.
+Turn the day's top research paper, your morning newsletters, or any document into a two-host podcast. A text model writes the conversation, a separate audit checks every claim against the source, and open [voice models](#voice-models) record it on your own computer. Two add-ons complete the Daily Briefing: [live weather and markets](#add-live-weather-and-markets) with no API keys, and a [private podcast feed](#deliver-to-your-phone-with-a-private-feed) you follow in Apple Podcasts or any podcast app.
 
 ## Listen to two samples
 
@@ -83,6 +83,137 @@ New episodes allow up to two rewrites and three audits. The auditor returns `PAS
 
 For a manual revision, the [`edit` and `rerecord` workflow](#edit-and-re-record-an-episode) relies on the reviewer to fact-check revised claims. If the audio check fails, correct the local rendering issue and retry recording with the saved script. The replacement MP3 must pass the same checks before export. A finished script can go straight to the [local renderer](#render-a-finished-script). When turn reuse is enabled, re-recording can reuse audio for turns with the same voice, spoken text, and runtime. The newly assembled MP3 goes through the same audio checks.
 
+## Three ways to use it
+
+The same writer, audit and voice models serve three kinds of episode. Only the input changes.
+
+```mermaid
+flowchart LR
+    accTitle: Three ways to use the system
+    accDescr: A research paper, a Daily Briefing built from newsletters with live weather and markets, or any document feeds the same pipeline. The writer drafts a two-host script, the audit checks it against the source, and the voice models record a checked MP3.
+
+    research(["Research paper<br/>Today's top arXiv pick"])
+    briefing(["Daily Briefing<br/>Newsletters, weather, markets"])
+    document(["Document<br/>Markdown, text or PDF"])
+    writer["Write the conversation<br/>Two hosts"]
+    audit{"Audit against<br/>the source"}
+    voices["Record with<br/>voice models"]
+    mp3(["Checked MP3<br/>Listen, export or feed"])
+
+    research --> writer
+    briefing --> writer
+    document --> writer
+    writer --> audit
+    audit -->|Pass| voices
+    audit -. Rewrite, up to twice .-> writer
+    voices --> mp3
+
+    classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
+    classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
+    classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
+    classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
+    class research,briefing,document source
+    class writer,voices production
+    class audit gate
+    class mp3 output
+```
+
+### Research paper
+
+A research agent picks the day's top paper and hands over a finalized packet with the paper's full text. The hosts explain the problem, the method and the result in plain language, and the audit checks every number and claim against the paper. [Set it up](#run).
+
+```mermaid
+flowchart LR
+    accTitle: Research paper episode
+    accDescr: A research agent ranks the day's papers and writes a packet with the top paper's text. The writer explains it, the audit checks it against the paper, the voice models record it, and the listener reviews the MP3.
+
+    agent(["Research agent<br/>Ranks the day's papers"])
+    packet["Paper packet<br/>Title, arXiv link, full text"]
+    writer["Explain the paper<br/>Problem, method, result"]
+    audit{"Every claim<br/>in the paper?"}
+    voices["Record<br/>Two voice models"]
+    listen(["Listen and share"])
+
+    agent --> packet --> writer --> audit
+    audit -->|Yes| voices --> listen
+    audit -. No: rewrite .-> writer
+
+    classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
+    classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
+    classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
+    classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
+    class agent source
+    class packet,writer,voices production
+    class audit gate
+    class listen output
+```
+
+### Daily Briefing
+
+Each morning, a newsletter producer writes a synopsis of that day's issues. `live_context.py` adds the local forecast and a market snapshot. The hosts open with the date, weather and markets, then work through the newsletters in order. `feed.py` publishes each verified episode to a private feed, and your phone downloads it. [Set it up](#newsletter-and-document-episodes).
+
+```mermaid
+flowchart TD
+    accTitle: Daily Briefing episode and delivery
+    accDescr: The morning's newsletters become a synopsis. Live context adds the National Weather Service forecast and a Yahoo Finance market snapshot, falling back to FRED closes. The writer, audit and voice models produce a verified episode. The feed publisher re-checks it, adds it to a private RSS feed, and a phone on the same private network downloads it.
+
+    news(["Newsletters<br/>Morning synopsis"])
+    weather(["Weather<br/>National Weather Service"])
+    markets(["Markets<br/>Yahoo Finance, FRED fallback"])
+    context["live_context.py<br/>Today's dated snapshot"]
+    make["Write, audit, record<br/>podcast.py run"]
+    ready{"Verified episode?<br/>podcast.py check"}
+    feed["feed.py publish<br/>Private RSS feed"]
+    phone(["Podcast app<br/>Your phone"])
+
+    weather --> context
+    markets --> context
+    news --> make
+    context --> make
+    make --> ready
+    ready -->|Yes| feed
+    feed -->|Tailscale or HTTPS host| phone
+
+    classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
+    classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
+    classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
+    classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
+    class news,weather,markets source
+    class context,make,feed production
+    class ready gate
+    class phone output
+```
+
+### Document
+
+Point the runner at your own notes, a report or a PDF. The hosts walk through it in order, and the audit keeps them to what the document says. Use a new `episode_id` for each document. [Set it up](#newsletter-and-document-episodes).
+
+```mermaid
+flowchart LR
+    accTitle: Document episode
+    accDescr: A Markdown, text or PDF document is saved with its hash, explained by the writer, checked by the audit, recorded by the voice models, and exported after listening.
+
+    doc(["Your document<br/>Markdown, text or PDF"])
+    saved["Saved source<br/>Hash recorded"]
+    writer["Walk through it<br/>In the document's order"]
+    audit{"Only what the<br/>document says?"}
+    voices["Record<br/>Any two voices"]
+    export(["Export the MP3"])
+
+    doc --> saved --> writer --> audit
+    audit -->|Yes| voices --> export
+    audit -. No: rewrite .-> writer
+
+    classDef source fill:#eaf2ff,stroke:#3c5b8d,color:#15223b
+    classDef production fill:#ede9fe,stroke:#7928ca,color:#271548
+    classDef gate fill:#fff1d6,stroke:#8e5b0e,color:#35230a
+    classDef output fill:#e4f6ec,stroke:#2e6b4a,color:#153c2b
+    class doc source
+    class saved,writer,voices production
+    class audit gate
+    class export output
+```
+
 ## Run
 
 1. Supply a finalized paper packet as `paper-packets/YYYY-MM-DD.json` with string fields `date`, `id`, `title`, `url` and `text`. The URL must be the canonical public arXiv abstract URL and the text must be the extracted paper. For an existing compatible Genie/OpenClaw digest, replace `paper_dir` with a `source_command` array of the form `["python3", "/path/to/digest_source.py", "/path/to/openclaw"]`. The runner appends the date. Install `pypdf` in the adapter's Python. The adapter reads the producer's verified release and checks the rank-one PDF against its hash.
@@ -94,7 +225,7 @@ python3 podcast.py run config.json
 python3 podcast.py check config.json
 ```
 
-The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The episode's numbered `audit-attempts` directories keep private request fingerprints, revised drafts, and audit findings. An audio retry reuses the approved script and audit. Keep the intent and receipt files when investigating failures.
+The runner selects today's Pacific date by default. Use `--date YYYY-MM-DD` for an explicit date. Look for `ready/script.txt`, `ready/episode.mp3` and `ready/receipt.json` under that date's output directory. The episode's numbered `audit-attempts` directories keep private request fingerprints, revised drafts, and audit findings. An audio retry reuses the approved script and audit. Keep the intent and receipt files when investigating failures. Each hold appends its reason to `holds.jsonl` in that date's directory.
 
 ## Cast the two hosts
 
@@ -106,9 +237,19 @@ Choose any two of **Zoey**, **Juno**, **Alba**, and **Easton**. The names stay w
 
 With `"casting": "random"`, the daily workflow draws two distinct voices without replacement and saves the resulting ordered pair with the episode date before writing. Retries and re-records use the saved pair. A different manual cast applies to a new episode; the runner holds a conflicting request for an episode that has already started. New scripts use the labels `Speaker One:` and `Speaker Two:` and speak the assigned display names.
 
-### Voice models and credits
+### Voice models
 
-Zoey and Easton use Phonon. Alba uses Pocket TTS. Juno’s credit in the Daily Briefing sample is [Voice by Underdog Woof](https://underdog.ai/).
+Each host is a voice from an open model that runs on your computer. Download the models from their pages and follow each licence.
+
+| Host | Model | Licence |
+| --- | --- | --- |
+| Zoey, Easton | [Phonon 31M English](https://huggingface.co/gradium/phonon-31m-en) with [Phonon voices](https://huggingface.co/gradium/phonon-voices) | Apache 2.0 |
+| Alba | [Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) ([code](https://github.com/kyutai-labs/pocket-tts)) | CC BY 4.0 |
+| Juno | [Underdog Woof](https://huggingface.co/LoyalAI/Underdog-Woof) ([try it](https://underdog.ai/woof)) | Underdog Non-Commercial 1.0: non-commercial use with credit, “Voice by Underdog Woof” |
+| Archived casts | [Kitten TTS 2 Mini](https://huggingface.co/KittenML/kitten-tts-2-mini) ([code](https://github.com/KittenML/KittenTTS)) | Apache 2.0 |
+| Legacy `Samantha` | [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) | Apache 2.0 |
+
+The script writer is any chat-completions endpoint you configure in `writer_url`. The same model or a different one runs the audit.
 
 Point `voice_renderer` to an installed local adapter. The included `local_voices.py` receives the voice name, a JSON array of ordered `{"id": "0001", "text": "..."}` jobs, and a private output directory. It produces a mono PCM16 24 kHz WAV per ID.
 
@@ -143,9 +284,18 @@ The default profile is `research`. Newsletter and document profiles use the same
 }
 ```
 
-The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. After the hosts introduce themselves, the opening gives the Pacific edition date and says “And this is your Daily Briefing.” A short thematic preview leads into the local day-ahead forecast and market direction. The hosts summarize the roundup in order and explain each essay’s argument with supporting details. The audit sends generic caveats and invented skepticism back for revision. Significant allegations, proposals, and uncertainty stay attributed in the relevant sentence.
+The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. Each Daily Briefing follows the same frame, and only the stories change from day to day:
 
-Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for an edition-day local forecast. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
+1. **Introductions.** Each host gives a one-line introduction, first Speaker One and then Speaker Two.
+2. **Opening and preview.** Speaker One gives the Pacific edition date, says “And this is your Daily Briefing,” and previews the day's broad theme in a sentence or two without listing segments.
+3. **Weather.** The local day-ahead forecast: conditions, the expected high, and rain details when supplied.
+4. **Markets.** Market direction with one or two named examples and a dated close. Any newsletter topic about the stock market or the economic news behind a move, such as an inflation report, is folded into this segment and does not return later.
+5. **Stories.** The remaining newsletter topics in the producer's order, which changes with each morning's issues. One host leads each story and the other reacts, adds a supporting detail, or asks a follow-up. Speaker One is the main anchor and leads most stories. Speaker Two leads some and passes stories back with questions such as “Zoey, does that stopgap settle the budget fight?”
+6. **Sign-off.** One closing line from each host.
+
+Episodes usually run 10 to 13 minutes over about 30 alternating turns. The format check holds a script in which Speaker One speaks less than 50 percent or more than 70 percent of the words, or in which a host talks about “the supplied text” instead of the reporting. A held script goes back to the writer with the reason, with up to two format rewrites on top of the two audit revisions. The audit holds a script that breaks the frame's order or brings market news back after the markets segment. It also sends generic caveats and invented skepticism back for revision. Significant allegations, proposals, and uncertainty stay attributed in the relevant sentence. Each edition records its dialogue style (`shared-hosting-v5` for new episodes), so editions made in an earlier style still verify against their own prompts.
+
+Supply verified weather and markets in a dated JSON snapshot. Use `weather.kind: "forecast"` for a local forecast issued on the edition date or after noon the day before. Weather services often publish the morning's forecast the evening before. Include conditions, the expected high, and rain details when available. Keep the provider's time and timezone in `as_of`. An observation or missing forecast is treated as forecast unavailable.
 
 ```json
 {
@@ -186,6 +336,45 @@ The intake check compares moves from the same session. It looks for sector bread
 ```
 
 Document inputs support Markdown, text, and PDFs with extractable text. Install `pypdf` for PDFs. Use a new `episode_id` for a different document or edition on the same day. Both profiles save their verified source before drafting and use it on retries. The newsletter archive is `output_dir/newsletter/DATE`. Document episodes use `output_dir/document/DATE/EPISODE_ID`.
+
+### Add live weather and markets
+
+`live_context.py` writes the dated snapshot above from public data, with no API keys. Copy `context.example.json`, set your place and coordinates, and put a contact in `user_agent`, as the National Weather Service asks.
+
+```json
+{
+  "timezone": "America/Los_Angeles",
+  "user_agent": "my-daily-briefing (you@example.com)",
+  "weather": {"place": "Seattle", "latitude": 47.6062, "longitude": -122.3321},
+  "markets": true
+}
+```
+
+Run it just before `podcast.py run`, writing to the `newsletter_context` path from your newsletter config:
+
+```sh
+python3 live_context.py context.json /path/to/dated-weather-and-markets.json
+python3 podcast.py run newsletter-config.json
+```
+
+What it collects:
+
+- **Weather.** The [National Weather Service API](https://www.weather.gov/documentation/services-web-api) forecast for your coordinates (US only). It is used only if issued on the edition day. Leave out `weather` to skip it.
+- **Markets.** Yahoo Finance quotes for the four headline indexes, 12 sector funds with their largest stocks, 14 theme funds (cybersecurity, chips, quantum, biotech and others), and five signals: the VIX, the 10-year Treasury yield, crude oil, gold and Bitcoin. Before 9:30 a.m. Eastern it reports the last close with its date. During trading it reports the time and the minutes since the open. Quotes from a different moment are dropped. The sector moves feed the engine's [automatic market lead](#newsletter-and-document-episodes), so the hosts can say “chip stocks are leading” with examples.
+- **Fallback.** If Yahoo does not answer within 10 seconds, it reports the most recent close shared by the S&P 500, Nasdaq and Dow series on [FRED](https://fred.stlouisfed.org/series/SP500). The reason is written to `notes` in the output file.
+
+Override any list under `markets`. The first index is the benchmark. Keep groups to 20 and their stocks to 40 in total:
+
+```json
+"markets": {
+  "indexes": [["S&P 500", "^GSPC"], ["Nasdaq Composite", "^IXIC"]],
+  "signals": [["10-year Treasury yield", "^TNX", "yield"], ["Bitcoin", "BTC-USD", "crypto"]],
+  "groups": {"Chip stocks": ["SOXX", [["Nvidia", "NVDA"], ["AMD", "AMD"]]]},
+  "themes": [["Cybersecurity", "CIBR"], ["Quantum computing", "QTUM"]]
+}
+```
+
+Set `"markets": false` to skip markets. Yahoo's quote endpoint is unofficial, and some quotes run 10 to 15 minutes behind. Each quote's own timestamp sets the time the hosts say.
 
 Set `allow_source_in_writer` only when you intend to send the source to the configured text writer for drafting and audit. A loopback endpoint can use a remote provider. Voice synthesis runs locally.
 
@@ -241,11 +430,36 @@ The daily runner and the re-record command measure the final encoded MP3 before 
 
 The default policy accepts integrated loudness from -26 to -14 LUFS and true peak at or below -0.5 dBTP. It flags silence of 2 seconds or more below -45 dBFS and a drop of 10 dB or more lasting at least 15 one-second RMS windows relative to a typical louder passage. Timestamps in the level report help locate the issue. These defaults screen this renderer's speech output. Listen for pronunciation, pacing and conversation quality before uploading an MP3.
 
-## Schedule and share
+## Schedule
 
-See [macOS scheduling](launchd/README.md) for native run and verification jobs. Keep the daily listening folder private. After listening, upload selected files to an invite-only podcast host and share the subscriber-specific RSS links. Friends can follow a private feed from the Library in Apple Podcasts using **Follow a Show by URL**. Include **Voice by Underdog Woof (underdog.ai)** in the episode description and observe the voice license. The repository contains no feed credentials or automatic uploads.
+See [macOS scheduling](launchd/README.md). One command writes the daily jobs, and `--context` and `--feed` add the weather and markets refresh and the feed.
 
-[Apple's private RSS guide](https://podcasters.apple.com/support/5108-how-apple-podcasts-distributes-your-shows-to-listeners)
+## Deliver to your phone with a private feed
+
+`feed.py` turns finished episodes into a podcast RSS feed. It adds an episode only after `podcast.py check` verifies its script, receipt and MP3 hashes. It keeps the last 14 days. The feed carries `itunes:block` so directories do not list it.
+
+1. Copy `feed.example.json` and set `podcast_config`, `feed_dir` and `base_url`.
+2. Publish after each scheduled run, and keep the server running:
+
+   ```sh
+   python3 feed.py publish feed.json
+   ```
+
+   ```sh
+   python3 feed.py serve feed.json
+   ```
+
+   `serve` keeps running in the foreground; the scheduler below runs it for you. The server listens on `127.0.0.1` only. It serves `feed.xml` and the episode files, with byte ranges for podcast apps, and nothing else.
+3. Put it on a private address. With [Tailscale Serve](https://tailscale.com/kb/1312/serve), only devices signed in to your tailnet can reach it:
+
+   ```sh
+   tailscale serve --bg --https=443 --set-path /briefing http://127.0.0.1:35590
+   ```
+
+   Set `base_url` to `https://<machine>.<tailnet>.ts.net/briefing` and `path_prefix` to `/briefing`. Leave Funnel off. To use a static web host instead, upload `feed_dir` after each publish. Anyone with that URL can then listen.
+4. On your phone, in Apple Podcasts, open **Library**, choose **Follow a Show by URL**, and paste `<base_url>/feed.xml`. The phone needs Tailscale connected when it fetches new episodes. Other podcast apps have the same option.
+
+To share with friends, invite them to your tailnet or use an invite-only podcast host ([Apple's private RSS guide](https://podcasters.apple.com/support/5108-how-apple-podcasts-distributes-your-shows-to-listeners)). Credit **Voice by Underdog Woof (underdog.ai)** in any episode that uses Juno.
 
 ## Verify
 
@@ -253,4 +467,4 @@ See [macOS scheduling](launchd/README.md) for native run and verification jobs. 
 python3 -m unittest discover -s tests -v
 ```
 
-The tests use synthetic input and stub external calls. For a real voice check, use two independent preview outputs and compare their checksums on the same host.
+Install NumPy in the Python that runs the tests. The suite is tested with Python 3.14. The tests use synthetic input and stub external calls. For a real voice check, use two independent preview outputs and compare their checksums on the same host.

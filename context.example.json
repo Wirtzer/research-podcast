@@ -1,0 +1,6 @@
+{
+  "timezone": "America/Los_Angeles",
+  "user_agent": "my-daily-briefing (you@example.com)",
+  "weather": {"place": "Seattle", "latitude": 47.6062, "longitude": -122.3321},
+  "markets": true
+}

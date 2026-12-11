@@ -1,0 +1,12 @@
+{
+  "podcast_config": "/absolute/path/to/newsletter-config.json",
+  "feed_dir": "/absolute/path/to/feed",
+  "base_url": "https://your-machine.your-tailnet.ts.net/briefing",
+  "path_prefix": "/briefing",
+  "title": "Daily Briefing",
+  "description": "Two hosts talk through the morning's newsletters, markets and weather. Private feed.",
+  "author": "Your name",
+  "keep_days": 14,
+  "timezone": "America/Los_Angeles",
+  "port": 35590
+}
