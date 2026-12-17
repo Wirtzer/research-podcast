@@ -14,13 +14,13 @@ A short exchange on why a long-context model can miss an answer in the middle of
 
 [Download MP3](docs/samples/research.mp3?raw=1) · [Transcript](docs/samples/research.txt) · [Research paper](https://arxiv.org/abs/2307.03172)
 
-### Daily Briefing · Alba and Juno
+### Daily Briefing · Zoey and Easton
 
-An archived December 5, 2024 briefing on New York wind, the closing market, and NASA’s Artemis update.
+The opening minute of the December 15, 2026 Daily Briefing, with Seattle weather and a look at the morning markets.
 
 [Listen to the Daily Briefing sample](https://wirtzer.github.io/research-podcast/#briefing)
 
-[Download MP3](docs/samples/newsletter.mp3?raw=1) · [Transcript](docs/samples/newsletter.txt) · [NWS forecast](https://www.weather.gov/media/okx/12042024_am.pdf) · [AP market report](https://finance.yahoo.com/news/major-us-stock-indexes-fared-212234987.html) · [NASA update](https://www.nasa.gov/news-release/nasa-shares-orion-heat-shield-findings-updates-artemis-moon-missions/)
+[Download MP3](docs/samples/newsletter.mp3?raw=1) · [Transcript](docs/samples/newsletter.txt)
 
 ## How it works
 
@@ -108,7 +108,7 @@ With `"casting": "random"`, the daily workflow draws two distinct voices without
 
 ### Voice models and credits
 
-Zoey and Easton use Phonon. Alba uses Pocket TTS. Juno’s credit in the Daily Briefing sample is [Voice by Underdog Woof](https://underdog.ai/).
+Zoey and Easton use Phonon. Alba uses Pocket TTS.
 
 Point `voice_renderer` to an installed local adapter. The included `local_voices.py` receives the voice name, a JSON array of ordered `{"id": "0001", "text": "..."}` jobs, and a private output directory. It produces a mono PCM16 24 kHz WAV per ID.
 
