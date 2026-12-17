@@ -455,7 +455,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertIn("Stocks are down this morning", writer)
         self.assertIn("Include the supplied market lead", writer)
         self.assertIn("Hold generic caveats", audit)
-        self.assertIn("Hold omission of the supplied market lead", audit)
+        self.assertIn("Require the supplied market lead", audit)
         self.assertNotIn("Attribute the weather and market figures to their sources", writer)
         self.assertNotIn("Give the exact clock minute", writer)
 
@@ -470,7 +470,7 @@ class EpisodeProfileTests(unittest.TestCase):
         def provider(_config, prompt, _nonce):
             self.assertIn("alternate on every turn", prompt)
             self.assertIn("at least three questions", prompt)
-            self.assertIn("Hold market news that returns after the markets segment" if prompt.startswith("Audit")
+            self.assertIn("Hold repeated coverage of the same market story" if prompt.startswith("Audit")
                           else "Markets come up once", prompt)
             self.assertIn("one host only asks questions" if prompt.startswith("Audit")
                           else "neither host only asks questions", prompt)
@@ -482,7 +482,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.call.side_effect = provider
         with patch.object(episode_sources, "load_source", return_value=packet):
             receipt = self.run_episode(config)
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v5")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
         self.assertEqual(receipt["audit_id"], "audit")
 
     def test_prior_editorial_style_keeps_original_prompt_fingerprints(self):
@@ -554,7 +554,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertRegex(rewrite, r"Format check: Speaker One speaks \d+\.\d% of the words and must speak 50% to 70%; "
                                   r"give Speaker One more of the stories and Speaker Two fewer")
         self.assertTrue(audit.endswith(shared))
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v5")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
         self.assertEqual(receipt["audit_attempt"], 1)
 
     def test_format_rewrites_do_not_spend_the_audit_revisions(self):
