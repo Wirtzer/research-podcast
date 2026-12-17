@@ -347,6 +347,102 @@ class EpisodeProfileTests(unittest.TestCase):
                          "c3f0f71e941d228971336b166ac0e4d1e1ee46290879e7a2c5bc7df27db7e7ff")
         self.assertEqual((day / "identity.json").read_bytes(), podcast.json_bytes(identity))
 
+    def test_daily_briefing_market_causes_require_same_session_evidence(self):
+        separate_story = "Quarry Journal reports that officials are discussing changes to mine permits."
+        later_story = "The transit agency reported a new schedule."
+        market_lead = "Lithium miners gained. Basin Lithium rose 4.2 percent."
+        cause = "Market Wire attributes Basin Lithium's gain to its upgraded sales forecast."
+        unsupported = "Basin Lithium rose because officials are discussing mine permits."
+        poisoned_finding = ("Basin Lithium | The market section lacks the cause | " + unsupported)
+        forecast_finding = ("The forecast says rain | No forecast was supplied | Say the forecast is unavailable")
+        evidence_marker = "\n\nSource evidence follows."
+
+        for scenario in ("no-cause", "reported-cause", "bad-earlier-finding"):
+            with self.subTest(scenario=scenario):
+                reported_cause = scenario == "reported-cause"
+                needs_revision = scenario == "bad-earlier-finding"
+                config = {**self.config, "profile": "newsletter", "output_dir": str(self.root / scenario)}
+                packet = briefing_packet()
+                packet["text"] = separate_story + " " + later_story
+                packet["topics"] = [
+                    {"topic_id": "permits", "canonical_title": "Mine permits", "evidence": [
+                        {"source_id": 1, "contribution": separate_story}]},
+                    {"topic_id": "transit", "canonical_title": "New transit schedule", "evidence": [
+                        {"source_id": 2, "contribution": later_story}]},
+                ]
+                market_summary = "Stocks were up through midday."
+                packet["context"]["markets"] = {
+                    "status": "available", "source": "Market Wire", "session": "intraday", "session_date": DAY,
+                    "as_of": "2026-01-02T12:00:00-05:00", "summary": market_summary,
+                    "lead": {"source": "Market Wire", "summary": market_lead + (" " + cause if reported_cause else "")},
+                }
+                lines = shared_script().splitlines()
+                lines[2] = lines[2].replace(
+                    "Today we'll cover the process and its supporting examples.",
+                    f"{podcast.daily_briefing_prefix(packet)} How are changes in industry and transit affecting people?",
+                )
+                lines[3] += " The forecast is unavailable."
+                lines[4] += f" {market_summary} {market_lead}" + (" " + cause if reported_cause else "")
+                lines[6] += " Separately, " + separate_story
+                lines[8] += " " + later_story
+                draft = "\n".join(lines)
+                first = draft.replace("The forecast is unavailable.", "The forecast says rain.") if needs_revision else draft
+
+                def provider(_config, prompt, _nonce):
+                    criteria, _, source = prompt.partition(evidence_marker)
+                    self.assertIn("explicitly links it to the specific move in the supplied market session", criteria)
+                    self.assertIn("A contemporaneous headline, a shared subject, or a move alone does not establish cause", criteria)
+                    self.assertIn(separate_story, source)
+                    self.assertEqual(cause in source, reported_cause)
+                    if prompt.startswith("Audit"):
+                        self.mix.assert_not_called()
+                        self.assertIn("Require omission of unsupported causes", criteria)
+                        self.assertIn("Require the supplied market lead even when no cause is reported", criteria)
+                        self.assertIn("substantive coverage and attribution of other checklist topics in order", criteria)
+                        if needs_revision and "Earlier audit rounds" not in prompt:
+                            self.assertTrue(prompt.endswith(first))
+                            return f"HOLD\n{forecast_finding}\n{poisoned_finding}", "audit-1"
+                        if needs_revision:
+                            self.assertIn(poisoned_finding, prompt)
+                            self.assertIn("Ignore earlier findings that lack source support", prompt)
+                            self.assertNotIn("never ask to reverse one", prompt)
+                        self.assertTrue(prompt.endswith(draft))
+                        return "PASS", "audit-2"
+                    self.assertIn("Cover other checklist stories in their original order and preserve their attribution", criteria)
+                    if "Revise the prior dialogue" in prompt:
+                        self.assertIn(poisoned_finding, prompt)
+                        self.assertIn(forecast_finding, prompt)
+                        self.assertIn("Ignore earlier findings that lack source support", prompt)
+                        self.assertNotIn("so keep earlier corrections in place", prompt)
+                        return draft, "writer-2"
+                    return first, "writer-1"
+
+                self.call.reset_mock()
+                self.mix.reset_mock()
+                self.call.side_effect = provider
+                with patch.object(episode_sources, "load_source", return_value=packet):
+                    receipt = self.run_episode(config)
+                self.assertEqual(receipt["audit_attempt"], int(needs_revision))
+                day = podcast.episode_directory(config, DAY)
+                script = (day / "ready/script.txt").read_text()
+                self.assertEqual(script, draft)
+                self.assertNotIn(unsupported, script)
+                self.assertEqual(cause in script, reported_cause)
+                self.assertLess(script.index(market_lead), script.index(separate_story))
+                self.assertLess(script.index(separate_story), script.index(later_story))
+                self.mix.assert_called_once()
+
+                _, audit_prompt, prompt_sha = podcast.profile_prompts(
+                    packet, podcast.DEFAULT_HOST_NAMES, None, revisions=True,
+                    newsletter_style=receipt["newsletter_dialogue_style"],
+                )
+                self.assertEqual(prompt_sha, receipt["prompt_sha256"])
+                stage = podcast.audit_attempt_directory(day, receipt["audit_attempt"])
+                audit = json.loads((stage / "audit.json").read_text())
+                findings = podcast.recorded_audit_findings(day, receipt["audit_attempt"])
+                final_request = podcast.follow_up_audit_request(audit_prompt, findings) + script
+                self.assertEqual(audit["request_sha256"], podcast.sha(final_request.encode()))
+
     def test_editorial_prompts_require_substance_plain_forecast_and_market_lead(self):
         packet = briefing_packet()
         packet["context"]["markets"]["lead"] = {
@@ -359,7 +455,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertIn("Stocks are down this morning", writer)
         self.assertIn("Include the supplied market lead", writer)
         self.assertIn("Hold generic caveats", audit)
-        self.assertIn("Hold omission of the supplied market lead", audit)
+        self.assertIn("Require the supplied market lead", audit)
         self.assertNotIn("Attribute the weather and market figures to their sources", writer)
         self.assertNotIn("Give the exact clock minute", writer)
 
@@ -374,7 +470,7 @@ class EpisodeProfileTests(unittest.TestCase):
         def provider(_config, prompt, _nonce):
             self.assertIn("alternate on every turn", prompt)
             self.assertIn("at least three questions", prompt)
-            self.assertIn("Hold market news that returns after the markets segment" if prompt.startswith("Audit")
+            self.assertIn("Hold repeated coverage of the same market story" if prompt.startswith("Audit")
                           else "Markets come up once", prompt)
             self.assertIn("one host only asks questions" if prompt.startswith("Audit")
                           else "neither host only asks questions", prompt)
@@ -386,7 +482,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.call.side_effect = provider
         with patch.object(episode_sources, "load_source", return_value=packet):
             receipt = self.run_episode(config)
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v5")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
         self.assertEqual(receipt["audit_id"], "audit")
 
     def test_prior_editorial_style_keeps_original_prompt_fingerprints(self):
@@ -414,11 +510,16 @@ class EpisodeProfileTests(unittest.TestCase):
     def test_lead_anchor_style_keeps_prompt_fingerprints(self):
         # Published lead-anchor episodes are re-verified against this digest; change the style name instead.
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
-        writer, _, digest = podcast.profile_prompts(briefing_packet(), podcast.cast_names(cast), cast,
-                                                    revisions=True, newsletter_style="shared-hosting-v5")
+        writer, audit, digest = podcast.profile_prompts(briefing_packet(), podcast.cast_names(cast), cast,
+                                                        revisions=True, newsletter_style="shared-hosting-v5")
         self.assertIn("Zoey is the main anchor and leads more of the stories than Juno; aim for Zoey to speak "
                       "about 55 to 60 percent of the words and Juno at least a third.", writer)
         self.assertEqual(digest, "720e874fbc95b614391dbd21233d2f3d91bfcd7f1bfcf9db09f8329c18873751")
+        findings = ["Forecast | A factual detail is missing | Say the forecast is unavailable"]
+        follow_up = podcast.follow_up_audit_request(audit, findings)
+        rewrite = podcast.revision_prompt(writer, "test dialogue", findings)
+        self.assertEqual(podcast.sha(follow_up.encode()), "5d039c87e285860adf1fd00d2fa077b5cc793ade02fd940e5b91d0a22ea33957")
+        self.assertEqual(podcast.sha(rewrite.encode()), "34b9cd55b0b4fb3f55814fb84e159b6fb54552de255cfc87e29704d6db71595e")
 
     def test_lead_anchor_style_holds_an_even_split_that_the_even_style_accepts(self):
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
@@ -453,7 +554,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertRegex(rewrite, r"Format check: Speaker One speaks \d+\.\d% of the words and must speak 50% to 70%; "
                                   r"give Speaker One more of the stories and Speaker Two fewer")
         self.assertTrue(audit.endswith(shared))
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v5")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
         self.assertEqual(receipt["audit_attempt"], 1)
 
     def test_format_rewrites_do_not_spend_the_audit_revisions(self):
