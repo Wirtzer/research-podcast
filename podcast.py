@@ -42,8 +42,11 @@ NEWSLETTER_EXCHANGE_STYLE = "editorial-summary-v3"
 NEWSLETTER_EVEN_SHARED_STYLE = "shared-hosting-v4"
 NEWSLETTER_SHARED_STYLE = "shared-hosting-v5"
 NEWSLETTER_MARKET_EVIDENCE_STYLE = "shared-hosting-v6"
+# v6 plus the exact introductions that validate_opening enforces, given to both the writer and the audit.
+NEWSLETTER_FIXED_INTRO_STYLE = "shared-hosting-v7"
+MARKET_EVIDENCE_STYLES = (NEWSLETTER_MARKET_EVIDENCE_STYLE, NEWSLETTER_FIXED_INTRO_STYLE)
 SHARED_LEAD_WORD_SHARE = {NEWSLETTER_EVEN_SHARED_STYLE: (0.35, 0.65), NEWSLETTER_SHARED_STYLE: (0.50, 0.70),
-                          NEWSLETTER_MARKET_EVIDENCE_STYLE: (0.50, 0.70)}
+                          NEWSLETTER_MARKET_EVIDENCE_STYLE: (0.50, 0.70), NEWSLETTER_FIXED_INTRO_STYLE: (0.50, 0.70)}
 NEWSLETTER_STYLES = (NEWSLETTER_DIALOGUE_STYLE, NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE,
                      *SHARED_LEAD_WORD_SHARE)
 # Hosts speak about the reporting, never about the writer's input.
@@ -448,6 +451,9 @@ def daily_briefing_prefix(packet: dict | None) -> str | None:
             "And this is your Daily Briefing.")
 
 
+INTRODUCTION_GREETINGS = ("Hi, I'm", "And I'm")
+
+
 def validate_opening(turns, names: dict[str, str], *, cast_enabled: bool = False,
                      briefing_prefix: str | None = None) -> None:
     if cast_enabled and tuple(turn.speaker for turn in turns[:3]) != (*SPEAKER_LABELS, SPEAKER_LABELS[0]):
@@ -463,6 +469,7 @@ def validate_opening(turns, names: dict[str, str], *, cast_enabled: bool = False
             rf"(?:and\s+)?(?:i['’]m|i am|my name is)\s+{name}[.!?]?"
         )
         if not re.fullmatch(introduction, turn.text, re.I):
+            # Rewrite requests quote this text, and resuming a started day re-checks their digests.
             raise Held(f"the {turn.speaker} role must introduce themselves as {names[turn.speaker]} "
                        "in a brief standalone turn")
     preview = turns[2].text if len(turns) >= 3 else ""
@@ -775,7 +782,7 @@ def research_prompts(paper: dict, prompt: bytes, names: dict[str, str], cast: di
 
 def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
                     revisions: bool = False,
-                    newsletter_style: str | None = NEWSLETTER_MARKET_EVIDENCE_STYLE) -> tuple[str, str, str]:
+                    newsletter_style: str | None = NEWSLETTER_FIXED_INTRO_STYLE) -> tuple[str, str, str]:
     evidence = {key: packet[key] for key in ("date", "title", "text", "topics")}
     briefing_prefix = daily_briefing_prefix(packet)
     preview = "Start turn three with Today or In this episode and preview the specific topics. "
@@ -867,7 +874,20 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             "attribute allegations and estimates, and explain material differences between reported accounts. "
         )
     shared = newsletter_style in SHARED_LEAD_WORD_SHARE
-    market_evidence = briefing_prefix and newsletter_style == NEWSLETTER_MARKET_EVIDENCE_STYLE
+    market_evidence = briefing_prefix and newsletter_style in MARKET_EVIDENCE_STYLES
+    if briefing_prefix and newsletter_style == NEWSLETTER_FIXED_INTRO_STYLE:
+        first, second = (f'"{greeting} {names.get(label, label)}."'
+                         for greeting, label in zip(INTRODUCTION_GREETINGS, (interviewer, explainer)))
+        opening = (f"Open with exactly two introduction lines: {interviewer} says only {first} and {explainer} "
+                   "says only " + second + " Keep the show name, roles and any other words out of those two "
+                   "lines; turn three names the show. Keep these two lines as written even when a later finding asks "
+                   "to change them. ")
+        audit_introductions = (f"The first two lines are fixed introductions, {first} and {second}, that a separate "
+                               "format check enforces. Never ask to add a show name, a role or other words to them. "
+                               "Require ")
+    else:
+        opening = (f"Open with short, standalone named introductions from {interviewer} and then {explainer}. ")
+        audit_introductions = "Require standalone introductions and "
     if briefing_prefix and (shared or newsletter_style in (NEWSLETTER_EDITORIAL_STYLE, NEWSLETTER_EXCHANGE_STYLE)):
         topic_order = (
             "After the preview, give the local day-ahead forecast, then the markets segment. Markets come up once. "
@@ -915,8 +935,8 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
             if market_evidence else "Hold omission of the supplied market lead or its material catalyst. "
         )
         audit = (
-            "Audit the dialogue against the newsletter evidence. Require standalone introductions and "
-            f'"{briefing_prefix}" at the start of turn three, then a brief thematic preview, day-ahead weather, '
+            "Audit the dialogue against the newsletter evidence. " + audit_introductions
+            + f'"{briefing_prefix}" at the start of turn three, then a brief thematic preview, day-ahead weather, '
             + market_topic_check
             + "Verify forecast details and "
             "hold spoken forecast provider names or issuance times. Check market figures and examples against "
@@ -957,8 +977,7 @@ def profile_prompts(packet: dict, names: dict[str, str], cast: dict | None, *,
     writer = (
         purpose + "Return dialogue only, one physical line per turn. "
         f"Use exactly the labels {interviewer} and {explainer}. Use these display names: "
-        f"{json.dumps(names, ensure_ascii=False)}. Open with short, standalone named introductions from "
-        f"{interviewer} and then {explainer}. " + preview +
+        f"{json.dumps(names, ensure_ascii=False)}. " + opening + preview +
         turn_rules
         + handoffs + "Explain unfamiliar terms when they first appear. "
         + coverage + "Ground substantive claims in the supplied evidence. Use no tools."
@@ -1110,7 +1129,7 @@ def produce_episode(config: dict, day: str, *, call, mix, inspect) -> dict:
         if scope:
             packet, binding = pin_episode_source(day_dir, config, day, scope, previous)
             if packet.get("opening_format") == DAILY_BRIEFING_FORMAT:
-                newsletter_style = (NEWSLETTER_MARKET_EVIDENCE_STYLE if previous is None
+                newsletter_style = (NEWSLETTER_FIXED_INTRO_STYLE if previous is None
                                     else previous.get("newsletter_dialogue_style"))
                 if newsletter_style not in (None, *NEWSLETTER_STYLES):
                     raise Held("the episode uses an unknown newsletter dialogue style")
