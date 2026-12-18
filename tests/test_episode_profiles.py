@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -482,7 +483,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.call.side_effect = provider
         with patch.object(episode_sources, "load_source", return_value=packet):
             receipt = self.run_episode(config)
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v7")
         self.assertEqual(receipt["audit_id"], "audit")
 
     def test_prior_editorial_style_keeps_original_prompt_fingerprints(self):
@@ -521,6 +522,121 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertEqual(podcast.sha(follow_up.encode()), "5d039c87e285860adf1fd00d2fa077b5cc793ade02fd940e5b91d0a22ea33957")
         self.assertEqual(podcast.sha(rewrite.encode()), "34b9cd55b0b4fb3f55814fb84e159b6fb54552de255cfc87e29704d6db71595e")
 
+    def test_market_evidence_style_keeps_prompt_fingerprints(self):
+        # Published market-evidence episodes are re-verified against this digest; change the style name instead.
+        cast = {"speaker_one": "Zoey", "speaker_two": "Easton"}
+        writer, audit, digest = podcast.profile_prompts(briefing_packet(), podcast.cast_names(cast), cast,
+                                                        revisions=True, newsletter_style="shared-hosting-v6")
+        self.assertEqual(digest, "8038f4a34b90eabccda5663628de736755857bb6f3028e7dd3a613f4de751916")
+        findings = ["Forecast | A factual detail is missing | Say the forecast is unavailable"]
+        follow_up = podcast.follow_up_audit_request(audit, findings)
+        rewrite = podcast.revision_prompt(writer, "test dialogue", findings)
+        self.assertEqual(podcast.sha(follow_up.encode()), "9fc30b232b4fe780293b53b8529e933ac4ad3f6f15b1f5bbd9aaa2dd479eca65")
+        self.assertEqual(podcast.sha(rewrite.encode()), "bfa0d60bce59f5436b3b47950c4d1332381cd570b6c4fc7993ca482e3eedf6a4")
+
+    def test_fixed_introduction_style_gives_writer_and_auditor_the_checked_opening(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        names = podcast.cast_names(cast)
+        writer, audit, _ = podcast.profile_prompts(briefing_packet(), names, cast, revisions=True,
+                                                   newsletter_style="shared-hosting-v7")
+        self.assertIn('Speaker One says only "Hi, I\'m Zoey." and Speaker Two says only "And I\'m Juno."', writer)
+        self.assertIn("Keep the show name, roles and any other words out of those two lines", writer)
+        self.assertIn("Keep these two lines as written even when a later finding asks to change them.", writer)
+        self.assertNotIn("standalone named introductions", writer)
+        self.assertNotIn("Require standalone introductions", audit)
+        self.assertIn('fixed introductions, "Hi, I\'m Zoey." and "And I\'m Juno.", that a separate format check '
+                      "enforces. Never ask to add a show name, a role or other words to them.", audit)
+
+        # The lines the writer is told to say pass the format check the engine runs after every draft.
+        prefix = podcast.daily_briefing_prefix(briefing_packet())
+        told = re.findall(r'(Speaker One|Speaker Two) says only "([^"]+)"', writer)
+        self.assertEqual([label for label, _ in told], ["Speaker One", "Speaker Two"])
+        lines = cast_briefing(shared_script()).splitlines()
+        lines[:2] = [f"{label}: {line}" for label, line in told]
+        podcast.validate_dialogue("\n".join(lines), names, cast=cast, profile="newsletter", briefing_prefix=prefix,
+                                  lead_share=podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v7"])
+        # The opening the v6 auditor asked for on 2026-12-18 is the one the format check holds.
+        lines[0] = "Speaker One: Hi, I'm Zoey, co-anchor of the Daily Briefing."
+        with self.assertRaisesRegex(podcast.Held, "introduce themselves as Zoey in a brief standalone turn"):
+            podcast.validate_dialogue("\n".join(lines), names, cast=cast, profile="newsletter",
+                                      briefing_prefix=prefix,
+                                      lead_share=podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v7"])
+
+    def test_fixed_introduction_style_changes_only_the_introduction_wording(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        names = podcast.cast_names(cast)
+        packet = briefing_packet()
+        packet["context"]["markets"]["lead"] = {
+            "summary": "Chip shares fell after a broker downgraded Example Memory.", "source": "Market fixture"}
+        for revisions in (False, True):
+            v6_writer, v6_audit, v6_digest = podcast.profile_prompts(
+                packet, names, cast, revisions=revisions, newsletter_style="shared-hosting-v6")
+            v7_writer, v7_audit, v7_digest = podcast.profile_prompts(
+                packet, names, cast, revisions=revisions, newsletter_style="shared-hosting-v7")
+            self.assertNotEqual(v6_digest, v7_digest)
+            self.assertEqual(
+                v7_writer.replace('Open with exactly two introduction lines: Speaker One says only "Hi, I\'m Zoey." '
+                                  'and Speaker Two says only "And I\'m Juno." Keep the show name, roles and any other '
+                                  "words out of those two lines; turn three names the show. Keep these two lines "
+                                  "as written even when a later finding asks to change them. ",
+                                  "Open with short, standalone named introductions from Speaker One and then "
+                                  "Speaker Two. "),
+                v6_writer)
+            self.assertEqual(
+                v7_audit.replace('The first two lines are fixed introductions, "Hi, I\'m Zoey." and "And I\'m Juno.", '
+                                 "that a separate format check enforces. Never ask to add a show name, a role or "
+                                 "other words to them. Require ",
+                                 "Require standalone introductions and "),
+                v6_audit)
+            self.assertIn(podcast.MARKET_CAUSE_EVIDENCE, v7_writer)
+            self.assertEqual(podcast.SOURCE_FIRST_FINDINGS in v7_audit, revisions)
+        self.assertEqual(podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v7"],
+                         podcast.SHARED_LEAD_WORD_SHARE["shared-hosting-v6"])
+
+    def test_a_dressed_up_introduction_is_rewritten_with_the_exact_opening(self):
+        cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
+        config = {**self.config, "profile": "newsletter", "casting": cast, "voice_renderer": ["voice-fixture"]}
+        shared = cast_briefing(shared_script())
+        dressed = shared.replace("Speaker One: Hi, I'm Zoey.",
+                                 "Speaker One: Hi, I'm Zoey, and I co-anchor the Daily Briefing.", 1)
+        self.call.side_effect = [(dressed, "writer-1"), (shared, "writer-2"), ("PASS", "audit")]
+        with patch.object(episode_sources, "load_source", return_value=briefing_packet()):
+            receipt = self.run_episode(config)
+        first_writer, rewrite, audit = (call.args[1] for call in self.call.call_args_list)
+        self.assertIn('Speaker One says only "Hi, I\'m Zoey."', first_writer)
+        self.assertIn("Format check: the Speaker One role must introduce themselves as Zoey in a brief "
+                      "standalone turn", rewrite)
+        self.assertIn("Keep these two lines as written even when a later finding asks to change them.", rewrite)
+        self.assertIn("Never ask to add a show name, a role or other words to them.", audit)
+        self.assertTrue(audit.endswith(shared))
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v7")
+        self.assertEqual(receipt["audit_attempt"], 1)
+
+    def test_a_day_started_on_the_market_evidence_style_finishes_on_it(self):
+        config = {**self.config, "profile": "newsletter"}
+        packet = briefing_packet()
+        day = podcast.episode_directory(config, DAY)
+        day.mkdir(mode=0o700, parents=True)
+        with patch.object(episode_sources, "load_source", return_value=packet):
+            pinned, binding = podcast.pin_episode_source(day, config, DAY, {"profile": "newsletter"}, None)
+        _, _, digest = podcast.profile_prompts(pinned, podcast.host_names(config), None, revisions=True,
+                                               newsletter_style="shared-hosting-v6")
+        identity = {**binding, "date": DAY, "writer_model": config["writer_model"], "audit_policy": podcast.AUDIT_POLICY,
+                    "prompt_sha256": digest, "newsletter_dialogue_style": "shared-hosting-v6"}
+        (day / "identity.json").write_bytes(podcast.json_bytes(identity))
+        script = shared_script().replace(
+            "Today we'll cover the process and its supporting examples.",
+            "It's Friday, January second. And this is your Daily Briefing. Here's what's changing for commuters.",
+        )
+        self.call.side_effect = [(script, "writer"), ("PASS", "audit")]
+        with patch.object(episode_sources, "load_source", return_value=packet):
+            receipt = self.run_episode(config)
+        writer, audit = (call.args[1] for call in self.call.call_args_list)
+        self.assertIn("Open with short, standalone named introductions", writer)
+        self.assertIn("Require standalone introductions", audit)
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
+        self.assertEqual(receipt["prompt_sha256"], digest)
+
     def test_lead_anchor_style_holds_an_even_split_that_the_even_style_accepts(self):
         cast = {"speaker_one": "Zoey", "speaker_two": "Juno"}
         names, prefix = podcast.cast_names(cast), "It's Friday, January second. And this is your Daily Briefing."
@@ -554,7 +670,7 @@ class EpisodeProfileTests(unittest.TestCase):
         self.assertRegex(rewrite, r"Format check: Speaker One speaks \d+\.\d% of the words and must speak 50% to 70%; "
                                   r"give Speaker One more of the stories and Speaker Two fewer")
         self.assertTrue(audit.endswith(shared))
-        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v6")
+        self.assertEqual(receipt["newsletter_dialogue_style"], "shared-hosting-v7")
         self.assertEqual(receipt["audit_attempt"], 1)
 
     def test_format_rewrites_do_not_spend_the_audit_revisions(self):

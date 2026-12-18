@@ -19,6 +19,11 @@ class OpeningTests(unittest.TestCase):
     def test_missing_or_wrong_introduction_holds(self):
         with self.assertRaisesRegex(podcast.Held, "introduce themselves as Genie"):
             self.validate(SCRIPT.replace("Hi, I'm Genie.", "Hello."))
+        # Rewrite requests quote this message and resuming a started day re-checks their digests, so it is fixed.
+        with self.assertRaises(podcast.Held) as held:
+            self.validate(SCRIPT.replace("Hi, I'm Genie.", "Hi, I'm Genie, your co-host on this show."))
+        self.assertEqual(str(held.exception),
+                         "the Genie role must introduce themselves as Genie in a brief standalone turn")
         with self.assertRaisesRegex(podcast.Held, "introduce themselves as Sam"):
             self.validate(SCRIPT, {"Samantha": "Sam"})
 

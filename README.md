@@ -286,7 +286,7 @@ The default profile is `research`. Newsletter and document profiles use the same
 
 The newsletter profile verifies the finalized morning synopsis and topic map against a completed producer run. Each Daily Briefing follows the same frame, and only the stories change from day to day:
 
-1. **Introductions.** Each host gives a one-line introduction, first Speaker One and then Speaker Two.
+1. **Introductions.** Each host says only their name, first Speaker One (“Hi, I'm Zoey.”) and then Speaker Two (“And I'm Easton.”). The show is named in the next line. The writer and the audit both get these exact lines, and the format check holds an introduction that adds a role, the show's name or anything beyond a short greeting and the name.
 2. **Opening and preview.** Speaker One gives the Pacific edition date, says “And this is your Daily Briefing,” and previews the day's broad theme in a sentence or two without listing segments.
 3. **Weather.** The local day-ahead forecast: conditions, the expected high, and rain details when supplied.
 4. **Markets.** Market direction with one or two named examples and a dated close. Any newsletter topic about the stock market or the economic news behind a move, such as an inflation report, is folded into this segment and does not return later.
